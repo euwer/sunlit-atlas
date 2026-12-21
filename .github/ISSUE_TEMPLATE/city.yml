@@ -1,0 +1,48 @@
+name: Propose a city
+description: Give an original city a place on the map. A few sentences are enough.
+title: "[City] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        No coding, artwork or coordinates needed. A maintainer can place the city and prepare the files with you.
+        This issue is public. Share only original work for the example world.
+  - type: input
+    id: city
+    attributes:
+      label: What is the city called?
+    validations:
+      required: true
+  - type: textarea
+    id: location
+    attributes:
+      label: Where should it go?
+      description: Describe a nearby place, river, coast or part of the map. You can also ask for help choosing a spot.
+      placeholder: On the north bank, just before the river splits.
+    validations:
+      required: true
+  - type: textarea
+    id: story
+    attributes:
+      label: What would a visitor remember?
+      description: Tell us a little about the people, history or daily life.
+      placeholder: Every autumn the ferry crews turn their boats into a floating market.
+    validations:
+      required: true
+  - type: textarea
+    id: landmarks
+    attributes:
+      label: What might an artist build here?
+      description: A landmark, a district or a view from the road is enough.
+  - type: input
+    id: credit
+    attributes:
+      label: How should we credit you?
+      description: Give a public name, handle or “anonymous”. Leave blank to use your GitHub handle.
+  - type: checkboxes
+    id: permission
+    attributes:
+      label: Permission to publish
+      options:
+        - label: I have the right to contribute this original work under AGPL-3.0-only and agree to do so.
+          required: true

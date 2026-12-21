@@ -1,0 +1,39 @@
+name: Propose lore
+description: Add a story, clarify a detail or suggest a correction to the example world.
+title: "[Lore] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Write in your own words and keep other worlds and their assets out of the submission.
+  - type: input
+    id: place
+    attributes:
+      label: Which place or story does this concern?
+      description: A name or link to a related proposal is enough.
+    validations:
+      required: true
+  - type: textarea
+    id: text
+    attributes:
+      label: What should readers see?
+      description: Give the proposed wording. For a correction, identify the passage you want to change.
+    validations:
+      required: true
+  - type: textarea
+    id: continuity
+    attributes:
+      label: How does it fit?
+      description: Point to any related places, events or conflicting details in this atlas. Flag any open questions.
+  - type: input
+    id: credit
+    attributes:
+      label: How should we credit you?
+      description: Give a public name, handle or “anonymous”. Leave blank to use your GitHub handle.
+  - type: checkboxes
+    id: permission
+    attributes:
+      label: Permission to publish
+      options:
+        - label: I have the right to contribute this original work under AGPL-3.0-only and agree to do so.
+          required: true

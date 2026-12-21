@@ -1,0 +1,52 @@
+name: Offer district art
+description: Plan a district with other artists or request a review of your model.
+title: "[District] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Start with an idea or a simple blockout. See the [artist guide](https://github.com/euwer/sunlit-atlas/blob/HEAD/docs/artists.md).
+        This issue is public. Share only original work and public links you intend to publish.
+  - type: input
+    id: place
+    attributes:
+      label: Which city and district?
+      description: Include a link to the city proposal if it is still under discussion.
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: What would you like reviewed?
+      options:
+        - Idea and location
+        - Blockout and scale
+        - Finished model
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: What are you building?
+      description: Describe the main shapes, the footprint in metres and the edges that meet neighbouring streets or water. Estimates are fine.
+    validations:
+      required: true
+  - type: textarea
+    id: review
+    attributes:
+      label: Previews and files
+      description: For a model review, share your own overhead and street views. For a finished model, link the GLB and editable source and include triangle count and file size. A pull request link works too.
+  - type: textarea
+    id: credit
+    attributes:
+      label: Who made the work?
+      description: List each creator, their role and preferred public credit. You may request “anonymous” credit.
+    validations:
+      required: true
+  - type: checkboxes
+    id: permission
+    attributes:
+      label: Permission to publish
+      options:
+        - label: I have the right to contribute this original work and its sources under AGPL-3.0-only and agree to do so.
+          required: true

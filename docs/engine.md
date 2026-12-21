@@ -1,0 +1,52 @@
+# Building an atlas
+
+The default build reads [the sample](../sample). To develop another world, keep an independent sibling folder with its own terms. Copy the sample structure as a starting point, retaining attribution for any work you reuse.
+
+```sh
+export ATLAS_CONTENT=../my-world
+npm run check
+npm run build
+node scripts/check.ts --site
+npm start -- ../my-world/site
+```
+
+The other world's generated site lives in its own `site/` directory. Serve only that directory. Use a fresh output directory for a release so removed pages cannot survive. Set `private` to true for drafts. This disables indexing and sitemap generation. Enforce access through the host. A robots directive cannot control access.
+
+## Content contract
+
+[The schema](../src/schema.ts) is authoritative. [world.json](../sample/world.json) controls the title, source link, credits, notices, map framing, labels, sea names and district bookmarks. Each entry in `places/*.json` has a unique lowercase kebab ID. Use a parent's ID in `region`. Nested groups are supported. Add common spellings to `aliases`, cite evidence and use the ISO date of your last check. Document disagreements in `note`.
+
+- `confirmed` means the source establishes the location. Use `inferred` when the placement follows from relationships and `interpretation` for an artist's decision.
+- For `unknown` or `non-geographic` locations use `point: null`. Their pages and search results still work.
+- Atlas coordinates are schematic. X increases east from −100 to 100 and Y increases north from −55 to 55. Elevation is Z in Blender. Conversion to glTF gives (east, height, −north). Sea level is zero. Districts use their own coordinates in metres.
+- To add a visitable district, add a world manifest entry matching a mapped place, put its GLB in `assets/<id>.glb`, credit the artist and supply the editable model or generator. Width and height control the overview framing. Target sets the initial vertical focus. Stops are named camera targets in Blender coordinates.
+
+## Geometry and tests
+
+The runtime loads `relief.glb` first. Larger displays request `detail.glb` on zoom. Optional `landmarks.glb` and `groves.glb` layers stream separately. Narrow displays keep the smaller terrain and defer vegetation until closer views. Districts load on visit. Models use vertex colors and Meshopt. A compressed PNG supplies the shoreline and relief lookup. No remote texture or font service is needed.
+
+| File | Triangle limit | File limit |
+| --- | ---: | ---: |
+| Overview | 350,000 | 5 MiB |
+| Full terrain | 1,250,000 | 15 MiB |
+| Each detail layer | 190,000 | 5 MiB |
+| Each district | under 75,000 | under 3 MiB |
+
+`npm run check` checks types, tests, references, terrain data, transformed bounds and decoded GLBs. After building, `node scripts/check.ts --site` verifies local page links, modules, static assets and the public sitemap. Check external evidence separately. The repository has no registration or deployment step.
+
+With the server running, run `npm run smoke` in a second terminal. Set `CHROMIUM` if Chromium is outside `/usr/bin/chromium`, and `TEST_URL` to override the default origin without a trailing slash. The smoke suite expects a world with at least one district. It uses software WebGL, checks the initial resource transfer against a 4.5 MB budget, measures a sequence of short pans and tests touch, keyboard, history, basic WCAG rules, no JavaScript and no WebGL. Check longer pans, zoom and orbit on target devices before release. Browser timing varies with hardware.
+
+## Rebuilding the original meshes
+
+Use Blender 5.3 with its bundled NumPy. In a fresh checkout after `npm ci`, run the commands below from the repository root. The helper uses fresh Blender scenes and writes intermediates into ignored `build/`. The field script uses Python with NumPy, SciPy and Pillow. Never run contributed Python without reviewing it.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python scripts/export_sample.py
+python3 scripts/field.py build/grid.npz sample/assets/field.png
+npm run pack-model -- build/terrain.glb sample/assets/relief.glb 0.48
+npm run pack-model -- build/terrain.glb sample/assets/detail.glb
+npm run pack-model -- build/port.glb sample/assets/port-serein.glb
+npm run check
+```
+
+For manual district exports see [the Blender checklist](artists.md).

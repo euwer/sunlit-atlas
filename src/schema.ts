@@ -1,0 +1,77 @@
+import { z } from 'zod'
+const id = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+const label = z.string().trim().min(1)
+const point = z.tuple([z.number().min(-100).max(100), z.number().min(-55).max(55)])
+const link = z.url({ protocol: /^https$/ })
+export const place = z
+  .strictObject({
+    id,
+    name: label,
+    aliases: z.array(label),
+    kind: z.enum(['region', 'city', 'district', 'landmark', 'realm']),
+    region: id.nullable(),
+    summary: label,
+    sources: z.array(z.strictObject({ title: label, url: link })).min(1),
+    checked: z.iso.date(),
+    placement: z.enum(['confirmed', 'inferred', 'unknown', 'non-geographic', 'interpretation']),
+    point: point.nullable(),
+    note: label,
+  })
+  .refine(
+    (p) => !['unknown', 'non-geographic'].includes(p.placement) || !p.point,
+    'Unlocated places must omit coordinates',
+  )
+export const book = z
+  .strictObject({
+    title: label,
+    private: z.boolean(),
+    notices: z.array(label),
+    credits: z.array(label).min(1),
+    source: link,
+    center: point,
+    width: z.number().positive(),
+    height: z.number().positive(),
+    labels: z.array(z.strictObject({ id, icon: id, text: label.optional(), offset: point.optional() })),
+    seas: z.array(z.strictObject({ name: label, point, angle: z.number() })),
+    districts: z.array(
+      z.strictObject({
+        id,
+        description: label,
+        width: z.number().positive(),
+        height: z.number().positive(),
+        target: z.number(),
+        stops: z.array(
+          z.strictObject({ name: label, point: z.tuple([z.number(), z.number(), z.number()]) }),
+        ),
+      }),
+    ),
+    places: z.array(place).min(1),
+  })
+  .superRefine((w, ctx) => {
+    const ids = new Map(w.places.map((p) => [p.id, p]))
+    function issue(message: string) {
+      ctx.addIssue({ code: 'custom', message })
+    }
+    if (ids.size !== w.places.length) issue('Duplicate place ID')
+    for (const p of w.places) {
+      let q: Place | undefined = p
+      const visited = new Set<string>()
+      while (q?.region) {
+        if (visited.has(q.id)) {
+          issue('Parent cycle at ' + p.id)
+          break
+        }
+        visited.add(q.id)
+        q = ids.get(q.region)
+        if (!q) issue('Broken parent at ' + p.id)
+      }
+    }
+    for (const item of [...w.districts, ...w.labels])
+      if (!ids.get(item.id)?.point) issue('Missing map anchor ' + item.id)
+    for (const group of [w.labels, w.districts])
+      if (new Set(group.map((p) => p.id)).size !== group.length) issue('Duplicate anchor')
+  })
+export type Place = z.output<typeof place>
+export type World = z.output<typeof book>
+export type District = World['districts'][number]
+export type Point = [number, number]

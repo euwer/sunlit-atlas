@@ -1,0 +1,44 @@
+{
+  "title": "The Bellwater Isles",
+  "private": false,
+  "notices": [
+    "The Bellwater Isles are an original fictional setting for Sunlit Atlas."
+  ],
+  "credits": [
+    "World design, writing, terrain and Port Serein model by the Sunlit Atlas project with Codex. Licensed under AGPL-3.0-only."
+  ],
+  "source": "https://github.com/euwer/sunlit-atlas",
+  "center": [0, 0],
+  "width": 190,
+  "height": 107,
+  "labels": [
+    { "id": "port-serein", "icon": "anchor" },
+    { "id": "north-lyre", "icon": "snow" },
+    { "id": "alderfell", "icon": "tree" },
+    { "id": "ember-cape", "icon": "mountain" },
+    { "id": "lumen", "icon": "sun" },
+    { "id": "rosebanks", "icon": "flower" },
+    { "id": "kestrel", "icon": "castle" },
+    { "id": "reed-isles", "icon": "moon" }
+  ],
+  "seas": [
+    { "name": "The Blue Court", "point": [4, 35], "angle": -5 },
+    { "name": "Bellwater Sound", "point": [31, 1], "angle": -68 },
+    { "name": "Gull Strait", "point": [-36, -8], "angle": -10 }
+  ],
+  "districts": [
+    {
+      "id": "port-serein",
+      "description": "Follow the fishing boats to Market Quay, climb the steps to the bell tower or visit the lighthouse at Red Point.",
+      "width": 122,
+      "height": 79,
+      "target": 12,
+      "stops": [
+        { "name": "Fishing fleet", "point": [-16, -21, 3] },
+        { "name": "Market Quay", "point": [3, -6, 4] },
+        { "name": "Lookout bell", "point": [-9, 21, 20] },
+        { "name": "Red Point lighthouse", "point": [36, -13, 26] }
+      ]
+    }
+  ]
+}

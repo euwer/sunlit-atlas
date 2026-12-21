@@ -1,0 +1,44 @@
+import type { World, District } from './schema.ts'
+export const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
+export type View = { x: number; y: number; z: number; zoom: number; yaw: number; tilt: number }
+export function home(w: World, d?: District): View {
+  return d
+    ? { x: 0, y: 0, z: d.target, zoom: 1, yaw: 0.17, tilt: 0.66 }
+    : { x: w.center[0], y: w.center[1], z: 0, zoom: 1, yaw: 0, tilt: 1.1 }
+}
+export function scale(w: World, d: District | undefined, width: number, height: number) {
+  // A portrait overview leaves vertical room for the index and place sheet.
+  return d ? Math.min(width / d.width, height / d.height) : Math.min(width / w.width, height / w.height)
+}
+export function pan(view: View, dx: number, dy: number, pixels: number) {
+  const east = dx / pixels,
+    north = -dy / (pixels * Math.sin(view.tilt))
+  const c = Math.cos(view.yaw),
+    s = Math.sin(view.yaw)
+  view.x -= east * c - north * s
+  view.y -= east * s + north * c
+}
+export function zoomAt(view: View, factor: number, x: number, y: number, base: number, max: number) {
+  const prev = view.zoom
+  view.zoom = clamp(prev * factor, 1, max)
+  pan(view, x * (prev / view.zoom - 1), y * (prev / view.zoom - 1), base * prev)
+}
+export function constrain(view: View, district: boolean) {
+  const bound = district ? 90 : 100,
+    vertical = district ? 70 : 55
+  view.x = clamp(view.x, -bound, bound)
+  view.y = clamp(view.y, -vertical, vertical)
+  view.tilt = clamp(view.tilt, 0.25, 1.56)
+}
+export function ease(view: View, target: View, amount: number) {
+  let moving = false
+  for (const key of Object.keys(target) as (keyof View)[]) {
+    const delta = target[key] - view[key]
+    if (Math.abs(delta) < 0.0001 || amount === 1) view[key] = target[key]
+    else {
+      view[key] += delta * amount
+      moving = true
+    }
+  }
+  return moving
+}

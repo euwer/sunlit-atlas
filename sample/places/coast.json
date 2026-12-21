@@ -1,0 +1,212 @@
+[
+  {
+    "id": "port-serein",
+    "name": "Port Serein",
+    "aliases": ["The Three Wharves"],
+    "kind": "city",
+    "region": "alderfell",
+    "summary": "Every fishing boat that leaves Port Serein hangs a flag on Market Quay. As each crew returns, a child takes its flag down. On foggy evenings the keeper of the striped lighthouse looks across the water to count how many are still out.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [-10, -10],
+    "note": "The town stands at the head of the sheltered bay on the south coast of Alderfell."
+  },
+  {
+    "id": "market-quay",
+    "name": "Market Quay",
+    "aliases": [],
+    "kind": "district",
+    "region": "port-serein",
+    "summary": "Before the first boats arrive, the sellers draw lots for the stalls with striped awnings. The winner gets the patch of shade beside the steps and owes the others a pot of tea.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [-10, -10],
+    "note": "The quay shares the town’s map pin. Choose Market Quay in the Port Serein district view to see the stalls."
+  },
+  {
+    "id": "red-point",
+    "name": "Red Point Lighthouse",
+    "aliases": ["The Last Light"],
+    "kind": "landmark",
+    "region": "port-serein",
+    "summary": "The keepers trim the lamp each evening and leave a loaf on the lowest stair. A fisher who comes home after dark may take it, so long as a fresh loaf appears by noon.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [-8, -10],
+    "note": "Red Point forms the eastern shoulder of Port Serein. The district view follows the stair up to the lantern."
+  },
+  {
+    "id": "alderfell",
+    "name": "Alderfell",
+    "aliases": [],
+    "kind": "region",
+    "region": null,
+    "summary": "The island’s alder woods supply the boats of Port Serein. A boatbuilder plants three saplings for every trunk cut, then marks the trees with the name of the new boat. Old names survive in the hills long after the hulls are gone.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [-5, 12],
+    "note": "The wooded uplands occupy the middle island, north of Port Serein."
+  },
+  {
+    "id": "latchwater",
+    "name": "Latchwater",
+    "aliases": ["Latch"],
+    "kind": "city",
+    "region": "alderfell",
+    "summary": "A pair of tide gates traps seawater in a basin above the town mills. At low tide the millers open the gates and grind a day’s flour before the sea catches up.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [14, -11],
+    "note": "Latchwater sits on the low southeastern shore, around the cape from Port Serein."
+  },
+  {
+    "id": "north-lyre",
+    "name": "North Lyre",
+    "aliases": [],
+    "kind": "region",
+    "region": null,
+    "summary": "Winter winds sing through clefts in the great ridge. The sound carries across the western channel, and pilots listen for its lowest note to find the deep passage in snow.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [-50, 16],
+    "note": "The ridge runs northeast across the largest western island."
+  },
+  {
+    "id": "snowglass",
+    "name": "Snowglass",
+    "aliases": ["The Ice House"],
+    "kind": "city",
+    "region": "north-lyre",
+    "summary": "Cloudy blocks of mountain ice crowd the harbor sheds through spring. Crews load them under thick blankets of straw for the run to Port Serein, where one block keeps a catch fresh through market day.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [-63, -3],
+    "note": "The ice sheds stand below the southwestern end of the North Lyre ridge."
+  },
+  {
+    "id": "kestrel",
+    "name": "Kestrel",
+    "aliases": [],
+    "kind": "region",
+    "region": null,
+    "summary": "An old watch fort stands above the western landing. Its last garrison left a century ago. Today the island’s pilots teach apprentices to read the sea from the battlements, where the edge of a current shows as a dark thread.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [-69, -18],
+    "note": "Kestrel is the long outlying island south of Snowglass."
+  },
+  {
+    "id": "reed-isles",
+    "name": "Reed Isles",
+    "aliases": [],
+    "kind": "region",
+    "region": null,
+    "summary": "At the lowest tide of each moon, families wade out with sickles to cut salt reeds. A good harvest roofs the cottages for another year and leaves enough stems for a fleet of tiny toy boats.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [-38, -26],
+    "note": "The main island lies across Gull Strait from North Lyre, east of Kestrel."
+  },
+  {
+    "id": "lumen",
+    "name": "Lumen",
+    "aliases": ["The Salt Coast"],
+    "kind": "region",
+    "region": null,
+    "summary": "Sun dries the seawater in shallow clay pans along the beaches. Each autumn the salt makers stack the harvest into white pyramids. From a distance the little peaks look like the snowy heights of North Lyre.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [5, -34],
+    "note": "Lumen is the broad southern island across the water from Port Serein."
+  },
+  {
+    "id": "ember-cape",
+    "name": "Ember Cape",
+    "aliases": [],
+    "kind": "region",
+    "region": null,
+    "summary": "Iron in the cliffs stains the beaches orange after heavy rain. The potters collect the wet sand in baskets and work it into the red glaze that marks almost every kitchen jar in the isles.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [56, 18],
+    "note": "The cape curves northeast above Bellwater Sound."
+  },
+  {
+    "id": "hollow-crown",
+    "name": "Hollow Crown",
+    "aliases": [],
+    "kind": "landmark",
+    "region": "ember-cape",
+    "summary": "A circle of stone catches rain near the summit. Once a year the potters carry a jar of that water down the trail, passing it hand to hand until it reaches the first kiln.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [62, 21],
+    "note": "The stone basin lies along the spine of Ember Cape near its eastern end."
+  },
+  {
+    "id": "rosebanks",
+    "name": "Rosebanks",
+    "aliases": [],
+    "kind": "region",
+    "region": null,
+    "summary": "Low walls shelter rows of pink roses on the hillside. In midsummer the perfumers hang damp cloth over their doors to catch the scent of each morning’s distillation.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [44, -16],
+    "note": "The rose fields cover the southern uplands of the eastern chain."
+  },
+  {
+    "id": "first-bell",
+    "name": "First Bell",
+    "aliases": ["The Foundry"],
+    "kind": "landmark",
+    "region": "ember-cape",
+    "summary": "The first harbor bell was cast here from a cracked bronze kettle. Every new bell spends a night hanging beside it. In the morning the founders strike the pair together and listen from a boat offshore.",
+    "sources": [
+      { "title": "The Bellwater Isles · Coastal register", "url": "https://github.com/euwer/sunlit-atlas/blob/main/sample/places/coast.json" }
+    ],
+    "checked": "2026-12-21",
+    "placement": "confirmed",
+    "point": [40, 32],
+    "note": "The foundry occupies a small outlying island northwest of Ember Cape."
+  }
+]
