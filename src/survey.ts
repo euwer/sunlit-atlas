@@ -357,14 +357,14 @@ export async function makeSurvey(
     return (city ??= populate())
   }
   if (pigment) pigment.anisotropy = 2
-  const fissures = sites.flatMap((site) =>
-    openings(site)
-      .filter((v) => Math.max(v.z, v.w) > 31)
-      .map((v) => ({
-        origin: new T.Vector3(site.x, site.base, -site.y),
-        span: v,
-      })),
-  )
+  const fissures = sites.flatMap((site) => {
+    if (!site.d.hollow) return []
+    // Include the original excavation as well as its extensions. Otherwise
+    // a bare cliff behind a window can cut through all the intervening haze.
+    const main = new T.Vector4(0, 0, ...site.d.hollow.halfSize)
+    const origin = new T.Vector3(site.x, site.base, -site.y)
+    return [main, ...openings(site)].map((span) => ({ origin, span }))
+  })
   function terrain(g: T.Group, tile = false) {
     g.scale.setScalar(meters)
     if (tile) splitTerrain(g)
