@@ -13,7 +13,9 @@ import {
 import { makeBackdrop } from './backdrop.ts'
 import { makeGlaze } from './glaze.ts'
 import { paintLand } from './materials.ts'
-import { clamp, minimumPitch, streetReach, roofHeight, surveyDensity } from './camera.ts'
+import { modelStore, modelURL, warmModels } from './model-stream.ts'
+import { splitTerrain } from './terrain-tiles.ts'
+import { clamp, minimumPitch, streetReach, roofHeight, surveyDensity, passageAt } from './camera.ts'
 import type { World, Point, District } from './schema.ts'
 import type { Overlay } from './viewer.ts'
 
@@ -25,7 +27,12 @@ const mix = T.MathUtils.lerp
 // map units and the architecture in metres. Convert once, at the root nodes.
 export async function makeSurvey(
   canvas: HTMLCanvasElement,
-  w: World & { extras: string[]; finishes?: boolean; biomes?: boolean },
+  w: World & {
+    extras: string[]
+    finishes?: boolean
+    biomes?: boolean
+    modelRevisions?: Record<string, string>
+  },
   overlay: Overlay,
   warn: (s: string) => void,
   onFocus: (id: string) => void,
@@ -60,7 +67,13 @@ export async function makeSurvey(
   const glaze = makeGlaze(renderer)
   const camera = new T.PerspectiveCamera(42, 1, 0.35, 12000)
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-  const asset = async (id: string) => (await loader.loadAsync('/assets/' + id + '.glb')).scene
+  const asset = modelStore(async (id, priority) => {
+    if (window.atlasPack) return (await loader.loadAsync(modelURL(id))).scene
+    const response = await fetch(modelURL(id, w.modelRevisions), { priority })
+    if (!response.ok) throw Object.assign(Error('Could not load ' + id), { status: response.status })
+    const bytes = await response.arrayBuffer()
+    return (await loader.parseAsync(bytes, '/assets/')).scene
+  })
   const sun = new T.DirectionalLight(0xffece1, 2.4)
   sun.position.set(-588, 476, -175)
   Object.assign(sun.shadow.camera, {
@@ -98,8 +111,9 @@ export async function makeSurvey(
   function insideCut(s: Site | undefined, point: Orbit) {
     return (
       !!s?.d.hollow &&
-      Math.abs(point.x - s.x) < s.d.hollow.halfSize[0] &&
-      Math.abs(point.y - s.y) < s.d.hollow.halfSize[1]
+      ((Math.abs(point.x - s.x) < s.d.hollow.halfSize[0] &&
+        Math.abs(point.y - s.y) < s.d.hollow.halfSize[1]) ||
+        !!passageAt(s.d.hollow, point.x - s.x, point.y - s.y))
     )
   }
   const fit = () => {
@@ -140,6 +154,7 @@ export async function makeSurvey(
   let ready = false
   const pending = new Map<string, Promise<boolean>>()
   const loaded = new Set<string>()
+  let shadowPending = false
   const origin = new T.Vector3()
   const pointers = new Map<number, Point>()
   let orbitPointer: number | undefined
@@ -181,23 +196,37 @@ export async function makeSurvey(
   function draw() {
     if (ready && !frame) frame = requestAnimationFrame(render)
   }
-  function model(id: string, site: Site) {
+  function model(id: string, site: Site, background = false) {
     const work = pending.get(id)
-    if (work) return work
-    const job = asset(id)
+    if (work) {
+      if (!background && !loaded.has(id)) asset.promote(id)
+      return work
+    }
+    const job = asset(id, background ? 'low' : 'auto')
       .then((mesh) => {
         mesh.position.set(site.x, site.base, -site.y)
-        paintArchitecture(mesh, !!site.d.hollow, mesh.position)
+        paintArchitecture(
+          mesh,
+          !!site.d.hollow,
+          mesh.position,
+          openings(site),
+          site.d.hollow?.lamps?.map(([x, y, z, reach]) => new T.Vector4(x, z, -y, reach)),
+        )
         if (id === site.d.id && site.d.vents?.length)
           scene.add(createVents(site.d.vents, mesh.position))
         backdrop.add(mesh)
         loaded.add(id)
-        renderer.shadowMap.needsUpdate = true
-        draw()
+        // Defer one global shadow redraw while warming distant layers. A
+        // camera approaching the site always flushes this before its next draw.
+        if (background && view.zoom < 0.075) shadowPending = true
+        else {
+          renderer.shadowMap.needsUpdate = true
+          draw()
+        }
         return true
       })
       .catch(() => {
-        warn('Some buildings could not load. The map and place guide are available.')
+        if (!background) warn('Some buildings could not load. The map and place guide are available.')
         pending.delete(id)
         return false
       })
@@ -218,12 +247,10 @@ export async function makeSurvey(
     new T.TextureLoader().loadAsync('/assets/pigment.webp').catch(() => null),
   ])
 
-  let continental: T.Group | undefined,
-    continentDetail: T.Group | undefined,
-    upgrading = false
+  let upgrading = false
   let animation: ((time: number, camera: T.PerspectiveCamera) => void) | undefined
   let worldField: T.Texture | undefined
-  let loadRegion: (() => void) | undefined
+  let loadRegion: ((background?: boolean) => Promise<void>) | undefined
   if (atlas) {
     const optionalSheet = (enabled: boolean | undefined, file: string) =>
       enabled ? new T.TextureLoader().loadAsync('/assets/' + file + '.webp').catch(() => null) : null
@@ -241,29 +268,39 @@ export async function makeSurvey(
     finishSheet.value = finishes
     if (biomes) biomes.anisotropy = Math.min(4, art.anisotropy)
     worldField = coast
-    const lay = (g: T.Group) => {
+    const lay = (g: T.Group, tile = false) => {
       g.scale.setScalar(factor)
       g.position.set(east(0), 0, -north(0))
+      if (tile) splitTerrain(g)
       paintLand(g, coast, farPigment, factor, atlas.origin, meters, biomes)
       backdrop.add(g)
     }
-    continental = far
     lay(far)
     loaded.add('continent')
-    loadRegion = () => {
+    loadRegion = async (background = false) => {
       if (upgrading) return
       upgrading = true
-      asset('continent-detail')
+      await asset('continent-detail', background ? 'low' : 'auto')
         .then((g) => {
-          lay(g)
-          continentDetail = g
+          lay(g, true)
+          // Keep the full survey at every distance from now on. Frustum
+          // culling discards unseen tiles without switching meshes on zoom.
+          far.visible = false
           loaded.add('continent-detail')
           draw()
         })
-        .catch(() => warn('Detailed relief unavailable.'))
+        .catch(() => {
+          if (background) upgrading = false
+          else warn('Detailed relief unavailable.')
+        })
     }
   }
   const [grid, field, pigment] = await landscape
+  function openings(site: Site) {
+    return (site.d.hollow?.passages || []).map(
+      (p) => new T.Vector4(p.center[0], -p.center[1], ...p.halfSize),
+    )
+  }
   if (canal)
     scene.add(
       createBasin(
@@ -273,7 +310,16 @@ export async function makeSurvey(
         worldField || field,
         new T.Vector3(offsetX, -offsetY, factor),
         sites.flatMap((site) =>
-          site.d.hollow ? [new T.Vector4(site.x, -site.y, ...site.d.hollow.halfSize)] : [],
+          site.d.hollow
+            ? [
+                new T.Vector4(site.x, -site.y, ...site.d.hollow.halfSize),
+                ...openings(site).map((v) => {
+                  v.x += site.x
+                  v.y -= site.y
+                  return v
+                }),
+              ]
+            : [],
         ),
       ),
     )
@@ -304,33 +350,44 @@ export async function makeSurvey(
     renderer.shadowMap.needsUpdate = true
     sceneUpdate()
   }
-  // Keep the architecture and traffic off the network while a visitor
-  // reads a distant region. A visit link still starts with the entire city.
+  // Both entry points join the same city jobs. A visit link starts with
+  // the complete scene, while the map can warm it in the background.
   let city: Promise<void> | undefined
   function streamCity() {
     return (city ??= populate())
   }
   if (pigment) pigment.anisotropy = 2
-  function terrain(g: T.Group) {
+  const fissures = sites.flatMap((site) =>
+    openings(site)
+      .filter((v) => Math.max(v.z, v.w) > 31)
+      .map((v) => ({
+        origin: new T.Vector3(site.x, site.base, -site.y),
+        span: v,
+      })),
+  )
+  function terrain(g: T.Group, tile = false) {
     g.scale.setScalar(meters)
-    paintLand(g, field, pigment, meters, undefined, atlas ? meters : undefined)
+    if (tile) splitTerrain(g)
+    paintLand(g, field, pigment, meters, undefined, atlas ? meters : undefined, null, fissures)
     backdrop.add(g)
   }
   terrain(grid)
   loaded.add('relief')
-  let detailed: T.Group | undefined,
-    detailRequested = false
-  function requestDetail() {
+  let detailRequested = false
+  async function requestDetail(background = false) {
     if (detailRequested) return
     detailRequested = true
-    asset('detail')
+    await asset('detail', background ? 'low' : 'auto')
       .then((mesh) => {
-        terrain(mesh)
-        detailed = mesh
+        terrain(mesh, true)
+        grid.visible = false
         loaded.add('detail')
         draw()
       })
-      .catch(() => warn('Using the lighter terrain mesh.'))
+      .catch(() => {
+        if (background) detailRequested = false
+        else warn('Using the lighter terrain mesh.')
+      })
   }
   function station(site: Site): Orbit {
     const [dx, dy] = site.d.overview?.offset ?? [0, 3]
@@ -376,7 +433,7 @@ export async function makeSurvey(
     // Enter the new shaft only after reaching its opening.
     const across =
       flight &&
-      Math.hypot(start.x - target.x, start.y - target.y) > 110 &&
+      Math.hypot(start.x - target.x, start.y - target.y) > (insideCut(intent, target) ? 39 : 110) &&
       Math.min(start.zoom, target.zoom) > 1.35
     const lift = across ? 156 * Math.sin(Math.PI * t) : 0
     if (across) travel = smooth(t, 0.205, 0.795)
@@ -474,12 +531,15 @@ export async function makeSurvey(
     // across the rock wall. Keep the same target, yaw and camera throughout.
     const cellar = sites.find((s) => insideCut(s, view))
     if (cellar?.d.hollow) {
+      const part = passageAt(cellar.d.hollow, x - cellar.x, y - cellar.y)
+      const cx = cellar.x + (part?.center[0] || 0),
+        cy = cellar.y + (part?.center[1] || 0)
       const {
         halfSize: [w, h],
         rim,
-      } = cellar.d.hollow
+      } = part || cellar.d.hollow
       const inner =
-        1 - smooth(Math.max(Math.abs(x - cellar.x) / w, Math.abs(y - cellar.y) / h), 0.56, 1)
+        1 - smooth(Math.max(Math.abs(x - cx) / w, Math.abs(y - cy) / h), part ? 0.84 : 0.56, 1)
       const floor = cellar.base
       const top = floor + rim
       const climb = smooth(r, 34, 86) * inner
@@ -493,14 +553,14 @@ export async function makeSurvey(
       const dx = mix(w * 0.068, w * 0.23, k),
         dy = mix(h * 0.5, h * 0.585, k)
       const reach = streetReach(
-        x - cellar.x,
-        y - cellar.y,
+        x - cx,
+        y - cy,
         camera.position.x - x,
         -camera.position.z - y,
         r,
-        dx,
-        Math.max(dy, Math.min(h * 0.585, cellar.y - y + h * 0.09)),
-        dy * 0.715,
+        part?.clearance[0] ?? dx,
+        part?.clearance[1] ?? Math.max(dy, Math.min(h * 0.585, cellar.y - y + h * 0.09)),
+        part?.clearance[1] ?? dy * 0.715,
       )
       // Preserve the climb used to leave the opening, including on a side view.
       const constrained = mix(1, reach, inside)
@@ -511,6 +571,12 @@ export async function makeSurvey(
       const riseFromGround = Math.max(0, floor + 1.54 - camera.position.y)
       camera.position.y += riseFromGround
       lookHeight += riseFromGround
+      if (part?.ceiling)
+        camera.position.y = mix(
+          Math.min(camera.position.y, floor + part.ceiling),
+          camera.position.y,
+          climb,
+        )
     }
     // Preserve the eye of a framed stop until the user actually orbits.
     // The survey envelope clears nearby roofs without steepening every view.
@@ -536,18 +602,15 @@ export async function makeSurvey(
     }
     camera.lookAt(x, lookHeight, -y)
     camera.updateMatrixWorld()
-    if (!active && zoom > 0.056 && zoom < 0.42 && width > 720) loadRegion?.()
-    // The dense terrain is useful only at the scale of a region.
-    if (continentDetail) continentDetail.visible = zoom > 0.045 && zoom < 0.58
-    if (continental) continental.visible = !continentDetail?.visible
+    if (!upgrading && Math.max(zoom, target.zoom) > 0.047) void loadRegion?.()
     if (!city && target.zoom > 0.22 && nearest(target.x, target.y).distance < 2200) void streamCity()
-    if (zoom > 0.42 || target.zoom > 1.5) requestDetail()
+    if (shadowPending && (zoom >= 0.075 || city)) {
+      shadowPending = false
+      renderer.shadowMap.needsUpdate = true
+    }
+    if (!detailRequested && Math.max(zoom, target.zoom) > 0.135) void requestDetail()
     animation?.(simulation, camera)
     canvas.dataset.clock = simulation.toFixed(3)
-    if (detailed) {
-      detailed.visible = zoom > 0.38
-      grid.visible = !detailed.visible
-    }
     const { site, distance } = nearest(x, y)
     const near =
       flight && intent && zoom > 1.35
@@ -613,12 +676,25 @@ export async function makeSurvey(
     const chamber = bookmark ?? intent
     if (chamber?.d.hollow && target.zoom > range / 72 && insideCut(chamber, target)) {
       // Keep the focus inside the free central passage at walking height.
+      const part = passageAt(chamber.d.hollow, target.x - chamber.x, target.y - chamber.y)
       const [w, h] = chamber.d.hollow.halfSize
-      target.z = clamp(target.z, chamber.base + 1.7, chamber.base + chamber.d.hollow.rim - 4)
+      target.z = clamp(
+        target.z,
+        chamber.base + 1.7,
+        chamber.base + (part?.ceiling ?? chamber.d.hollow.rim - 4),
+      )
       const upper = smooth(target.z - chamber.base, 14, 55)
       const width = w * mix(0.042, 0.18, upper)
-      target.x = clamp(target.x, chamber.x - width, chamber.x + width)
-      target.y = clamp(target.y, chamber.y - 0.56 * h, chamber.y + 0.32 * h)
+      if (part) {
+        const x = chamber.x + part.center[0],
+          y = chamber.y + part.center[1]
+        const [dx, dy] = part.clearance.map((n) => n * 0.78)
+        target.x = clamp(target.x, x - dx, x + dx)
+        target.y = clamp(target.y, y - dy, y + dy)
+      } else {
+        target.x = clamp(target.x, chamber.x - width, chamber.x + width)
+        target.y = clamp(target.y, chamber.y - 0.56 * h, chamber.y + 0.32 * h)
+      }
     }
     target.tilt = clamp(target.tilt, tiltLimit(target.zoom), 1.52)
     draw()
@@ -921,6 +997,33 @@ export async function makeSurvey(
   ready = true
   new ResizeObserver(resize).observe(canvas.parentElement!)
   resize()
+  if (deferCity) {
+    // Alternate connected districts, so the first neighborhood of each
+    // arrives before the distant roofs of either one.
+    const districts = sites.map((site) =>
+      [...(site.d.extensions || []), ...(site.d.approach ? [site.d.approach] : [])].map(
+        (id) => () => model(id, site, true),
+      ),
+    )
+    const layers = Array.from({ length: Math.max(0, ...districts.map((d) => d.length)) }, (_, i) =>
+      districts.flatMap((d) => (d[i] ? [d[i]] : [])),
+    ).flat()
+    const extras = new Set([
+      ...(w.traffic || []).map((p) => p.model),
+      ...w.extras.filter((id) => id === 'groves'),
+    ])
+    warmModels(
+      [
+        ...sites.map((site) => () => model(site.d.id, site, true)),
+        () => requestDetail(true),
+        () => loadRegion!(true),
+        ...layers,
+        ...[...extras].map((id) => () => asset(id, 'low')),
+        () => streamCity(),
+      ],
+      () => !!pointers.size || !!flight || document.querySelector('dialog[open]') !== null,
+    )
+  }
   return {
     focus,
     reset,

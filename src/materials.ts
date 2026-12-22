@@ -61,6 +61,37 @@ export function ocean(field: T.Texture) {
   mesh.rotation.x = -Math.PI / 2
   return mesh
 }
+// One small, periodic field supplies all surface marks. The first pair
+// encodes broken color and the light across its leading edge. The second
+// pair gives the independent marks of smaller tufts and layers of rock.
+// Mips integrate the strokes as the ground recedes, including at a grazing
+// angle. All land meshes on a renderer share the same texture.
+function makeGroundPigment() {
+  const size = 256
+  const cells = new Uint8Array(size * size * 4)
+  let seed = 539
+  for (let i = 0; i < cells.length; i += 4) {
+    seed = Math.imul(seed, 1664525) + 1013904223
+    cells[i] = seed >>> 24
+    seed = Math.imul(seed, 1664525) + 1013904223
+    cells[i + 2] = seed >>> 24
+  }
+  for (let i = 0; i < cells.length; i += 4) {
+    const next = (i + 4 * (size + 1)) % cells.length
+    const prev = (i + cells.length - 4 * (size + 1)) % cells.length
+    cells[i + 1] = (255 + cells[next] - cells[prev]) >> 1
+    cells[i + 3] = (255 + cells[next + 2] - cells[prev + 2]) >> 1
+  }
+  const texture = new T.DataTexture(cells, size, size)
+  texture.wrapS = texture.wrapT = T.RepeatWrapping
+  texture.magFilter = T.LinearFilter
+  texture.minFilter = T.LinearMipmapLinearFilter
+  texture.generateMipmaps = texture.needsUpdate = true
+  return texture
+}
+
+const groundPigment = makeGroundPigment()
+
 export function paintLand(
   group: T.Object3D,
   field: T.Texture,
@@ -69,10 +100,11 @@ export function paintLand(
   origin?: [number, number],
   inset?: number,
   biomes: T.Texture | null = null,
+  cuts: { origin: T.Vector3; span: T.Vector4 }[] = [],
 ) {
   const material = new T.ShaderMaterial({
     lights: true,
-    defines: origin ? { REGIONAL: 1 } : {},
+    defines: { ...(origin ? { REGIONAL: 1 } : {}), OPENINGS: cuts.length },
     uniforms: {
       ...T.UniformsUtils.clone(T.UniformsLib.lights),
       extent: { value: new T.Vector2((inset || 0) * 100, (inset || 0) * 55) },
@@ -80,6 +112,8 @@ export function paintLand(
       offset: { value: new T.Vector2(...(origin || [0, 0])) },
       pigmentMap: { value: pigmentMap },
       biomeField: { value: biomes },
+      pigmentGrain: { value: groundPigment },
+      openings: { value: cuts },
       field: { value: field },
     },
     vertexColors: true,
@@ -89,16 +123,16 @@ export function paintLand(
    #include <shadowmap_pars_vertex>
    uniform float meters;
    uniform vec2 offset,extent;
-   varying vec3 world,base,norm;
+   varying vec3 world,base,norm,point;
    void main(){
      vec4 v=modelMatrix*vec4(position,1.);
+     point=v.xyz;
      #ifdef REGIONAL
-     // Scale the atlas' exaggerated heights above the local water datum.
-     // Subtracting a distance squared would cut a rectangular sea through
-     // the mainland at the edge of the inset survey.
-     vec2 outside = max(abs(v.xz)-extent,vec2(0.));
-     float reliefScale = smoothstep(0.,560.,length(outside)) *
-                         (1.-smoothstep(220.,3100.,cameraPosition.y));
+     // Only compress distant peaks above the coastal datum at low eye
+     // heights. Release the full relief as the camera clears the peaks.
+     vec2 outside=max(abs(v.xz)-extent,vec2(0.));
+     float reliefScale=smoothstep(0.,640.,length(outside))*
+                       (1.-smoothstep(175.,1810.,cameraPosition.y));
      float datum = max(v.y,18.);
      v.y = mix(v.y,18.+(datum-18.)*.104,reliefScale*step(18.,v.y));
      #endif
@@ -109,202 +143,257 @@ export function paintLand(
      #include <shadowmap_vertex>
      gl_Position=projectionMatrix*viewMatrix*v;
    }`,
-    fragmentShader:
-      shared +
-      `
+    fragmentShader: `
    #include <common>
    #include <shadowmap_pars_fragment>
    uniform float meters;
    uniform vec2 offset,extent;
    uniform bool receiveShadow;
    #include <shadowmask_pars_fragment>
-   varying vec3 base,norm;
-// The nonuniform grid gives the center of the sculpt the finest brush width.
-// R = exposed rock and stream bed, G = etched relief, B = canopy density.
-#ifdef REGIONAL
-// Place after shared. A null sampler falls back to mesh color with gentle light.
-uniform sampler2D pigmentMap;
-uniform sampler2D biomeField;
-vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow) {
-  vec3 dye = pow(max(baseLinear,vec3(.0001)),vec3(.4545));
-  vec3 stroke = texture2D(pigmentMap,atlasUV()).rgb;
-  float sun = dot(normalWorld,normalize(vec3(-.84,.93,-.7)));
-  if(textureSize(pigmentMap,0).x<2) return dye*(.79+.26*sun)*(.5+.5*shadow);
-  float relief = (stroke.g-.51)*2.09;
-  float stone = smoothstep(.40,.96,stroke.r);
-  float wet = 1.-smoothstep(.078,.315,stroke.r);
-  float sand = 1.-smoothstep(.07,.478,stroke.b);
-  float cold = smoothstep(.505,.85,stroke.b);
-  float frost = smoothstep(.74,.988,stroke.b);
-  float wash = fbm(.15*world.xz)-.464;
-  // Broad washes bind the vertex colors. Strength varies gently with biome.
-  float forest = smoothstep(.06,.17,dye.g-dye.r);
-  vec3 grass = mix(vec3(.542,.533,.278),vec3(.287,.417,.218),forest);
-  grass = mix(grass,vec3(.759,.574,.392),sand);
-  grass = mix(grass,vec3(.354,.535,.531),cold);
-  vec3 ground = mix(grass,dye,.47-.19*sand);
-  vec3 rock = mix(vec3(.478,.408,.342),vec3(.656,.462,.307),sand);
-  rock = mix(rock,vec3(.356,.417,.471),cold);
-  ground = mix(ground,mix(rock,dye,.27),stone*.93);
-  ground = mix(ground,vec3(.62,.672,.699),frost*.84);
-  // West-facing ledges catch ochre light, with dim sky in the cuts.
-  float light = .978 + (.33-.12*frost)*relief + (.079+.045*stone)*(sun-.64) + .135*wash;
-  light *= (.884+.116*fieldData.g)*(.49+.51*shadow);
-  vec3 tint = mix(vec3(.062,.04,.019),vec3(.045,.047,.049),frost);
-  vec3 col = ground*light + tint*max(relief,0.);
-  col += vec3(.015,.033,.049)*max(-relief,0.);
-  // On the steep faces exposed seams carry a broken, narrow highlight.
-  col += vec3(.051,.047,.036)*stone*smoothstep(.35,.91,relief+.12*wash);
-  // A separate data field is independent of the height and slope maps.
-  // Canopy extent, signed local light and climate define the regional color.
-  if(textureSize(biomeField,0).x>1){
-    vec3 coat=texture2D(biomeField,atlasUV()).rgb;
-    float marks=coat.g*2.-1.;
-    float warm=clamp(2.*coat.b-1.,-1.,1.);
-    float woods=smoothstep(.03,.86,coat.r);
-    vec3 bark=mix(vec3(.128,.225,.153),vec3(.282,.353,.145),.5+.47*warm);
-    vec3 slopeColor=mix(vec3(.225,.247,.328),vec3(.386,.281,.217),.5+.5*warm);
-    vec3 grove=mix(bark,vec3(.164,.278,.303),cold);
-    vec3 wetBed=vec3(.039,.023,-.01)*warm;
-    col=mix(col*(.874+.087*sand)+wetBed,slopeColor*(.97+.19*relief),.29*stone*(1.-frost));
-    col=mix(col,grove*(.996+.38*relief),woods*(.72-.33*stone));
-    col+=.081*max(0.,-warm)*vec3(-.72,.22,.314)*(1.-frost);
-    col+=vec3(.078,.056,.031)*max(0.,warm)*sand;
-    col*=1.+(.455+.23*woods)*marks;
-    col+=vec3(.025,.038,.063)*max(0.,-marks);
-    // Keep snow at the windswept ridge and cool the glacier's underside.
-    float lit=smoothstep(-.4,.51,relief+marks*.66);
-    vec3 ice=mix(vec3(.182,.254,.323),vec3(.919,.94,.933),lit);
-    col=mix(col,ice,frost*.39);
-    // Keep a broad band of shade over the high country. Avoid white
-    // highlights competing with region labels at the widest framing.
-    float chart=smoothstep(7300.,23800.,cameraPosition.y);
-    float elevation=smoothstep(.04,.31,fieldData.b);
-    vec3 vein=vec3(.183,.216,.233);
-    col=mix(col,vein,chart*(.078+.114*elevation+.103*frost));
-    col*=1.-chart*(.045+.087*sand);
-    // Fine seams cut diagonally across the light on a steep face.
-    // Suppress them below screen resolution to keep the image stable.
-    vec2 knot=vec2(world.x*.82-world.z*.59,world.y-.17*world.z+.11*world.x);
-    float visible=1.-smoothstep(.056,.178,max(length(dFdx(knot)),length(dFdy(knot))));
-    float rockShade=visible*stone*(1.-chart);
-    if(rockShade>.003){
-       float brush=noise(knot*vec2(4.2,1.67)+.69*marks);
-       float line=noise(knot*vec2(10.2,3.54)+1.55*brush);
-       float etched=smoothstep(.55,.88,line+.24*brush);
-       col+=vec3(.085,.078,.066)*(etched-.38)*rockShade;
-    }
-  }
-  vec3 river = mix(vec3(.147,.235,.256),vec3(.26,.401,.469),cold);
-  river += vec3(.018,.035,.01)*sand;
-  return mix(col,river*(.91+.14*sun+.13*wash)*(.68+.32*shadow),wet*.90);
-}
+   varying vec3 world,base,norm,point;
+   uniform sampler2D field,pigmentMap,biomeField,pigmentGrain;
+   #if OPENINGS > 0
+    struct Opening {vec3 origin; vec4 span;};
+    uniform Opening openings[OPENINGS];
+   #endif
 
-#else
-uniform sampler2D pigmentMap;
-vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow) {
-  vec3 dye = pow(max(baseLinear,vec3(.0001)),vec3(.4545));
-  float sun = dot(normalWorld,normalize(vec3(-.84,.93,-.7)));
-  if(textureSize(pigmentMap,0).x<2) return dye*(.78+.25*sun)*(.55+.45*shadow);
-  vec2 chart = vec2(world.x,-world.z);
-  vec2 uv = .5 + asinh(chart/21.)/vec2(4.52928389,3.38111822);
-  vec3 stroke = texture2D(pigmentMap,uv).rgb;
-  float relief = (stroke.g-.51)*2.105;
-  float rock = smoothstep(.381,.93,stroke.r);
-  float river = 1.-smoothstep(.108,.32,stroke.r);
-  float grove = smoothstep(.133,.913,stroke.b);
-  float wash = fbm(chart*.18)-.464;
-  float blade = fbm(chart*vec2(4.6,8.2)+wash*2.)-.462;
-  vec3 grass = mix(vec3(.527,.538,.282),vec3(.206,.334,.193),grove);
-  grass += vec3(.061,.039,.017)*wash;
-  vec3 chalk = mix(vec3(.58,.483,.367),vec3(.386,.352,.296),grove*.74);
-  vec3 bed = mix(grass,chalk,rock);
-  // Preserve the sculpt's local color without widening the individual facets.
-  bed = mix(bed,dye,.215-.076*rock);
-  float light = .975+.348*relief+.051*(sun-.64)+.119*wash+.099*blade;
-  light *= (.899+.101*fieldData.g)*(.49+.51*shadow);
-  vec3 col = bed*light;
-  col += vec3(.021,.036,.054)*max(-relief,0.);
-  col += vec3(.063,.056,.045)*rock*max(relief,0.);
-  col += vec3(.068,.063,.050)*rock*smoothstep(.35,.91,relief+.21*blade);
-  // Use world-space brush marks on cliff faces, where an overhead color
-  // field would smear the hillside into a single vertical stripe.
-  float exposure=smoothstep(.15,.55,1.-normalWorld.y);
-  if(extent.x>0. && exposure>.0){
-    vec3 q=world*meters;
-    vec2 side=vec2(.82*q.x+.71*q.z,q.y+.12*q.x-.07*q.z);
-    float broad=fbm(side*vec2(.087,.043))-.47;
-    float strata=fbm(side*vec2(.068,.56)+vec2(.82,1.3)*broad)-.47;
-    float crack=abs(fract(side.x*.098+1.6*broad+strata*.41+noise(side*.065))-.5);
-    float faceLight=.5+.5*dot(normalWorld,normalize(vec3(-.84,.93,.36)));
-    // Break up the sunlit ledges with stretches of dark, wet rock.
-    float split=smoothstep(.0,.105,crack)*(1.-smoothstep(.2,.48,strata+broad));
-    float dry=smoothstep(.24,8.5,q.y-mix(0.,18.,smoothstep(0.,80.,-q.z))+5.*broad);
-    vec3 limestone=mix(vec3(.18,.161,.191),vec3(.636,.543,.389),faceLight);
-    limestone*=.76+.26*shadow+.38*broad+.28*strata;
-    limestone+=vec3(.107,.086,.055)*smoothstep(.145,.26,strata+.54*broad);
-    limestone*=.74+.26*split;
-    limestone=mix(limestone*vec3(.56,.62,.72)+vec3(.012,.026,.037),limestone,dry);
-    col=mix(col,limestone,exposure*(1.-smoothstep(600.,2200.,cameraPosition.y))*.9);
-  }
-  vec3 current = vec3(.166,.251,.259)*(.92+.12*sun+.13*wash)*(.68+.32*shadow);
-  return mix(col,current,river*.88);
-}
+   // Two different survey grids describe the same physical surface.
+   // Their blue channels differ: local tree cover vs. regional climate.
+   // Decode the broad pigments first. Finer paint below is always in metres.
+   struct Ground {
+     vec3 color;
+     float rock;
+     float grove;
+     float sand;
+     float ice;
+     float cold;
+     float river;
+     float climate;
+   };
+   Ground groundAt(vec3 dye,vec2 uv,float sun,vec2 fieldData) {
+     Ground g=Ground(dye,0.,0.,0.,0.,0.,0.,0.);
+     if(textureSize(pigmentMap,0).x<2){
+       g.color*=.78+.25*sun;
+       return g;
+     }
+     #ifdef REGIONAL
+       vec3 stroke=texture2D(pigmentMap,uv).rgb;
+       vec3 cover=vec3(0.,.5,.5);
+       if(textureSize(biomeField,0).x>1)cover=texture2D(biomeField,uv).rgb;
+       g.sand=1.-smoothstep(.07,.478,stroke.b);
+       g.cold=smoothstep(.505,.85,stroke.b);
+       g.ice=smoothstep(.74,.988,stroke.b);
+       g.grove=smoothstep(.03,.86,cover.r);
+       float warm=cover.b*2.-1.;
+       g.climate=warm;
+       float marks=cover.g*2.-1.;
+       float forest=smoothstep(.06,.17,dye.g-dye.r);
+       vec3 grass=mix(vec3(.542,.533,.278),vec3(.287,.417,.218),forest);
+       grass=mix(grass,vec3(.759,.574,.392),g.sand);
+       grass=mix(grass,vec3(.354,.535,.531),g.cold);
+       vec3 bed=mix(grass,dye,.47-.19*g.sand);
+       vec3 rock=mix(vec3(.478,.408,.342),vec3(.656,.462,.307),g.sand);
+       rock=mix(rock,vec3(.356,.417,.471),g.cold);
+     #else
+       vec2 grid=.5+asinh(vec2(world.x,-world.z)/21.)/vec2(4.52928389,3.38111822);
+       vec3 stroke=texture2D(pigmentMap,grid).rgb;
+       g.grove=smoothstep(.133,.913,stroke.b);
+       vec3 grass=mix(vec3(.527,.538,.282),vec3(.206,.334,.193),g.grove);
+       vec3 rock=mix(vec3(.58,.483,.367),vec3(.386,.352,.296),g.grove*.74);
+       vec3 bed=mix(grass,dye,.215);
+     #endif
+     g.rock=smoothstep(.381,.93,stroke.r);
+     g.river=1.-smoothstep(.088,.315,stroke.r);
+     float relief=(stroke.g-.51)*2.1;
+     bed=mix(bed,mix(rock,dye,.207),g.rock*.93);
+     bed=mix(bed,vec3(.618,.677,.712),g.ice*.82);
+     float light=.978+(.341-.12*g.ice)*relief+(.072+.039*g.rock)*(sun-.615);
+     light*=.886+.114*fieldData.x;
+     vec3 col=bed*light+vec3(.058,.042,.022)*max(relief,0.);
+     col+=vec3(.018,.034,.054)*max(-relief,0.);
+     col+=vec3(.05,.043,.035)*g.rock*smoothstep(.35,.91,relief);
+     #ifdef REGIONAL
+       vec3 grove=mix(vec3(.128,.225,.153),vec3(.282,.353,.145),.5+.47*warm);
+       grove=mix(grove,vec3(.164,.278,.303),g.cold);
+       vec3 stone=mix(vec3(.225,.247,.328),vec3(.386,.281,.217),.5+.5*warm);
+       col=mix(col*(.874+.087*g.sand)+vec3(.039,.023,-.01)*warm,
+               stone*(.97+.19*relief),.29*g.rock*(1.-g.ice));
+       col=mix(col,grove*(.996+.38*relief),g.grove*(.72-.33*g.rock));
+       col+=vec3(-.058,.018,.025)*max(0.,-warm)*(1.-g.ice);
+       col+=vec3(.078,.056,.031)*max(0.,warm)*g.sand;
+       col*=1.+(.455+.23*g.grove)*marks;
+       col+=vec3(.025,.038,.063)*max(0.,-marks);
+       float lit=smoothstep(-.4,.51,relief+marks*.66);
+       vec3 ice=mix(vec3(.182,.254,.323),vec3(.919,.94,.933),lit);
+       col=mix(col,ice,g.ice*.39);
+       float chart=smoothstep(7300.,23800.,cameraPosition.y);
+       float elevation=smoothstep(.04,.31,fieldData.y);
+       col=mix(col,vec3(.183,.216,.233),chart*(.078+.114*elevation+.103*g.ice));
+       col*=1.-chart*(.045+.087*g.sand);
+     #endif
+     g.color=col;
+     return g;
+   }
 
+   vec4 pigment(vec2 metres){
+     return texture2D(pigmentGrain,metres/256.)-.5;
+   }
 
-
-#endif
    void main(){
-    vec3 n=normalize(norm);
-    vec3 data=texture2D(field,atlasUV()).rgb;
-    float shadow=getShadowMask();
-    vec3 color=pigmentLand(base,n,data,shadow);
-    float h=fbm(world.xz*.08);
-    float veil=smoothstep(.57,.84,h+.07*fbm(world.xz*.26+3.));
-    color=mix(color,vec3(.56,.64,.71),veil*.22);
-    // The survey and continent share a physical coastline. Use the same
-    // pigments inside the border strip so the separate UV grids never form
-    // a visible rectangular edge, even from above.
-    if(extent.x>0.){
-      vec2 m=(world.xz-vec2(offset.x,-offset.y))*meters;
-      vec2 bounds=abs(m)-extent;
-      float amount=1.-smoothstep(8.,210.,abs(max(bounds.x,bounds.y)));
-      if(amount>0.){
-        float join=max(bounds.x,bounds.y);
-        float slope=mix(.63,dot(n,normalize(vec3(-.84,.93,-.7))),smoothstep(3.,70.,abs(join)));
-        vec3 dye=pow(max(base,vec3(.0001)),vec3(.4545));
-        vec3 seam=mix(dye,vec3(.398,.484,.293),.72)*(.83+.23*slope+.21*(fbm(m*.004)-.45));
+     vec2 uv=vec2(.5+world.x/200.,.5-world.z/110.);
+     vec3 dye=pow(max(base,vec3(.0001)),vec3(.4545));
+     float shadow=getShadowMask();
+     vec3 n=normalize(norm);
+     float sun=dot(n,normalize(vec3(-.84,.68,-.25)));
+     Ground g=groundAt(dye,uv,sun,texture2D(field,uv).gb);
+     vec3 m=point;
+     // Color and illumination are anchored to the survey, independent of
+     // its UV density. Let the moving footprint choose how many marks fit.
+     vec2 ground=m.xz;
+     vec2 sweep=mat2(.91,.42,-.42,.91)*ground;
+     vec4 mass=pigment(ground*.0107);
+     vec4 bank=pigment(sweep*vec2(.041,.063)+mass.rb*1.52);
+     vec4 blade=pigment(ground*vec2(.152,.224)+bank.rb*1.26);
+     vec4 grain=pigment(sweep*vec2(.49,.82)+blade.rb*.84);
+     vec3 toEye=cameraPosition-m;
+     vec3 ray=normalize(toEye);
+     float width=length(toEye)*max(length(dFdx(ray)),length(dFdy(ray)));
+     float close=1.-smoothstep(4.,22.,width);
+     if(extent.x>0.){
+       // At the shared mesh edge only its vertex pigments are guaranteed
+       // to match. Taper out the independent map channels, never the brush.
+       vec2 margin=abs(m.xz)-extent;
+       float gap=abs(max(margin.x,margin.y));
+       float blend=smoothstep(6.,295.+154.*mass.b,gap);
+       vec3 commonColor=mix(vec3(.39,.441,.241),dye,.44);
+       g.color=mix(commonColor,g.color,blend);
+       g.grove=mix(.36,g.grove,blend);
+       g.rock*=blend;
+       g.river*=blend;
+       g.sand*=blend;
+       g.cold*=blend;
+       g.ice*=blend;
+       g.climate*=blend;
+       n=normalize(mix(vec3(0.,1.,0.),n,smoothstep(6.,121.,gap)));
+       sun=dot(n,normalize(vec3(-.84,.68,-.25)));
+     }
 
-        color=mix(color,seam,amount);
-      }
-      // Carry one set of marks across the chart boundary in physical metres.
-      float painted=smoothstep(-460.,-64.,max(bounds.x,bounds.y))*(1.-smoothstep(640.,3100.,cameraPosition.y));
-      if(painted>0.){
-        float grain=fbm(m*.021)-.47;
-        vec2 stroke=vec2(m.x+.46*m.y,m.y-.24*m.x)*vec2(.031,.063);
-        float grass=fbm(stroke+2.6*grain)-.45;
-        float gully=smoothstep(.41,.70,fbm(m*.006+grass*.35)+.34*grain);
-        vec3 layer=color*(1.+.39*grain+.21*grass);
-        layer=mix(layer,vec3(.118,.202,.162)+.24*grass,.41*gully);
-        layer+=vec3(.135,.10,.045)*smoothstep(.18,.48,grain+grass);
-        color=mix(color,layer,painted);
-      }
-    }
-    if(extent.x>0.){
-      vec3 offsetM=(world-vec3(offset.x,0.,-offset.y))*meters-cameraPosition;
-      float span=length(offsetM.xz);
-      float gaze=1.-smoothstep(.24,.83,-normalize(offsetM).y);
-      float ground=gaze*(1.-smoothstep(200.,3100.,cameraPosition.y));
-      float ink=dot(color,vec3(.31,.53,.16));
-      float shelf=smoothstep(450.,1850.,span)*ground;
-      vec3 cliff=vec3(.62,.95,1.16)*ink+vec3(.038,.044,.068);
-      color=mix(color,cliff,shelf*.38);
-      float bank=.089*smoothstep(320.,820.,span)+.21*smoothstep(840.,2530.,span);
-      color=mix(color,vec3(.335,.578,.722),bank*ground);
-      float marine=smoothstep(625.,2350.,span)*(1.-smoothstep(102.,570.,cameraPosition.y));
-      color=mix(color,vec3(.701,.819,.852),max(marine*.81,smoothstep(1800.,9500.,span)*.90)*ground);
-    }
-    gl_FragColor=vec4(color+.011*(hash(gl_FragCoord.xy)-.5),1.);
+     float slope=1.-clamp(n.y,0.,1.);
+     float stone=max(g.rock,smoothstep(.094,.485,slope));
+     float grove=g.grove*(1.-g.sand)*(1.-stone)*(1.-g.ice);
+     float wash=.68*mass.r+.32*bank.r;
+     float marks=bank.b*.34+blade.b*.49+grain.b*.24;
+     float recess=mass.b*.45+bank.r*.56+marks*.48;
+     float lee=mass.g*.4+bank.a*.51+blade.g*.55+grain.a*.37;
+
+     // Let broad crown shadows break into clusters toward the clearings.
+     // Cool valleys support denser woods, dry grass takes a yellow edge.
+     float hills=1.-max(stone,max(g.sand,g.ice));
+     float humid=smoothstep(.055,.48,-g.climate);
+     float leaves=smoothstep(.013,.342,recess+.23*grove);
+     vec3 green=mix(vec3(.131,.236,.119),vec3(.074,.207,.184),max(g.cold,humid));
+     vec3 col=mix(g.color,green,leaves*hills*(.46+.28*grove)*close);
+     float clumps=smoothstep(.019,.292,.63*blade.r+.37*grain.b+bank.b*.36);
+     vec3 leaf=mix(vec3(.093,.088,.024),vec3(.059,.121,.064),humid);
+     col+=leaf*(clumps-.25)*hills*(.48+.92*grove)*close;
+     col+=vec3(.096,.065,.028)*close*hills*smoothstep(.133,.38,marks+wash*.61);
+     col*=1.+.139*wash+close*(.295*marks+.128*bank.r+(.245+.21*grove)*lee)*
+          (1.-.49*max(stone,g.sand));
+
+     // On open sand, give the slip face a narrow edge of light. The
+     // pigment field bends the crest and breaks the length of each dune.
+     float wind=.0065*sweep.y+.61*mass.r+.336*mass.a+.04*bank.b;
+     float spread=fwidth(wind);
+     float desert=g.sand*(1.-stone)*(1.-g.river);
+     if(desert>0.){
+       float crest=fract(wind)-.5;
+       float resolve=1.-smoothstep(.085,.245,spread);
+       float face=crest/(.037+spread+abs(crest));
+       float dune=face*(1.-smoothstep(.026,.46,abs(crest)))*resolve;
+       float exposed=smoothstep(-.275,.24,mass.b+.22*g.climate);
+       col+=vec3(.132,.106,.056)*desert*dune*(.2+.8*exposed);
+       col+=vec3(.079,.058,.031)*close*desert*(bank.a+.51*blade.g);
+     }
+
+     if(extent.x>0.){
+       // Oblique cuts run down the faces instead of horizontal rings on
+       // every peak. Project from both sides, blending by slope normal.
+       vec2 west=mat2(.917,-.398,.398,.917)*m.zy;
+       vec2 north=mat2(.891,.454,-.454,.891)*m.xy;
+       vec4 along=pigment(west*vec2(.067,.021)+mass.rb);
+       vec4 across=pigment(north*vec2(.058,.024)+mass.br);
+       vec3 weights=n*n;
+       vec4 fold=weights.x*along+weights.z*across+weights.y*bank;
+       float fault=fold.r+.26*fold.a+.28*mass.r+.185*marks;
+       float feather=.052+.58*fwidth(fault);
+       float edge=2.*feather*fault/(fault*fault+feather*feather);
+       edge*=1.-smoothstep(.065,.238,feather);
+       float split=smoothstep(.07,.298,fold.g+.32*fold.a+.25*blade.a);
+       float lit=smoothstep(-.64,.827,sun);
+       float wear=smoothstep(.076,.48,slope);
+       vec3 rock=mix(vec3(.495,.444,.395),vec3(.615,.424,.315),g.sand);
+       rock=mix(rock,vec3(.351,.445,.529),g.cold);
+       rock=mix(g.color,rock,.45)*(.712+.356*lit+.149*fold.r);
+       rock+=vec3(.032,.046,.069)*(1.-lit);
+       float damp=humid*(1.-max(g.cold,g.sand));
+       rock+=vec3(-.044,.021,.056)*damp*(1.-lit);
+       float sea=18.*smoothstep(.0,80.,-m.z);
+       float dry=smoothstep(.24,8.5,m.y-sea+5.*bank.r);
+       rock=mix(rock*vec3(.55,.617,.683)+vec3(.012,.026,.037),rock,dry);
+       float snow=g.ice*(1.-.37*wear);
+       col=mix(col,rock,wear*(1.-snow)*(.34+.37*close));
+       col*=1.+(.108+.097*stone)*(sun-.595)*(.44+.56*close);
+       float flake=edge*(.245+.33*split)+.52*(split-.25);
+       col+=mix(vec3(.105,.088,.071),vec3(.095,.092,.093),g.cold)*stone*flake;
+       float moss=damp*smoothstep(.21,.79,n.y)*stone;
+       float ledge=smoothstep(.08,.51,fold.r+.68*mass.b+.65*wash+.37*marks);
+       col=mix(col,vec3(.207,.336,.177)*(.66+.51*lit),moss*ledge*.52);
+       vec3 ice=mix(vec3(.225,.335,.436),vec3(.899,.947,.951),lit);
+       ice+=vec3(.135,.139,.135)*(fold.a+.52*marks)*close;
+       col=mix(col,ice,snow*(.158+.18*close));
+       col+=vec3(.035,.06,.085)*(1.-lit)*g.cold*stone;
+       vec3 highlight=max(col-.79,vec3(0.));
+       col-=highlight*highlight/(highlight+.29);
+     }
+     vec3 stream=mix(vec3(.147,.235,.256),vec3(.26,.401,.469),g.cold);
+     stream+=vec3(.018,.035,.01)*g.sand;
+     float water=smoothstep(.057,.936,g.river+.095*close*marks);
+     stream+=vec3(.041,.062,.064)*close*bank.a;
+     col*=1.-.415*water*(1.-water);
+     col=mix(col,stream*(.91+.14*sun+.13*wash),water*.9);
+     col*=.49+.51*shadow;
+
+     if(extent.x>0.){
+       float span=length(toEye.xz);
+       float gaze=1.-smoothstep(.24,.83,ray.y);
+       float groundFog=gaze*(1.-smoothstep(200.,3100.,cameraPosition.y));
+       float ink=dot(col,vec3(.31,.53,.16));
+       float shelf=smoothstep(450.,1850.,span)*groundFog;
+       vec3 cliff=vec3(.62,.95,1.16)*ink+vec3(.038,.044,.068);
+       col=mix(col,cliff,shelf*.38);
+       float haze=.089*smoothstep(320.,820.,span)+.21*smoothstep(840.,2530.,span);
+       col=mix(col,vec3(.335,.578,.722),haze*groundFog);
+       float marine=smoothstep(625.,2350.,span)*(1.-smoothstep(102.,570.,cameraPosition.y));
+       col=mix(col,vec3(.701,.819,.852),max(marine*.81,smoothstep(1800.,9500.,span)*.90)*groundFog);
+     }
+     #if OPENINGS > 0
+       // A view through metalwork can hit the actual cut rock. It must
+       // receive the same distant skylight as the structures in front.
+       for(int i=0;i<OPENINGS;i++){
+         vec3 q=m-openings[i].origin;
+         vec4 box=openings[i].span;
+         vec2 gap=abs(q.xz-box.xy)-box.zw;
+         float inside=1.-smoothstep(-2.,12.,max(gap.x,gap.y));
+         if(inside>0.){
+           float high=smoothstep(22.,82.,q.y);
+           vec3 slate=vec3(.105,.103,.119)+vec3(.153,.114,.079)*(.46+wash+.36*high);
+           float distanceFog=smoothstep(10.,110.,length(toEye))*(1.-smoothstep(66.,123.,cameraPosition.y-openings[i].origin.y));
+           vec3 mist=mix(vec3(.33,.465,.269),vec3(.658,.55,.398),high);
+           col=mix(col,mix(slate*(.8+.38*sun)+col*.17,mist,.88*distanceFog),inside);
+         }
+       }
+     #endif
+     gl_FragColor=vec4(col,1.);
    }`,
   })
   group.traverse((o) => {

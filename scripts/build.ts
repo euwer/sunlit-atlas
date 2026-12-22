@@ -1,4 +1,6 @@
 import { loadGuide } from './guide.ts'
+import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 import { firstPanelImages } from '../src/guide-cache.ts'
 import { fonts } from './fonts.ts'
 import { build } from 'esbuild'
@@ -14,7 +16,19 @@ if (w.private && !process.env.ATLAS_CONTENT)
 const base = new URL(process.env.SITE_URL || 'http://localhost:3000').origin
 mkdirSync(join(output, 'assets'), { recursive: true })
 const put = (name: string, text: string) => writeFileSync(join(output, name), text)
-const copy = (from: string, to: string) => copyFileSync(from, join(output, to))
+const modelRevisions: Record<string, string> = {}
+const copy = (from: string, to: string) => {
+  const dest = join(output, to)
+  copyFileSync(from, dest)
+  if (w.survey && to.endsWith('.glb')) {
+    const bytes = readFileSync(dest)
+    const revision = createHash('sha256').update(bytes).digest('hex').slice(0, 24)
+    modelRevisions[to.slice('assets/'.length, -4)] = revision
+    // Keep the original file for static hosts and the offline pack.
+    // The preview can stream the compressed form without a per-visit CPU spike.
+    writeFileSync(dest + '.' + revision + '.gz', gzipSync(bytes, { level: 7 }))
+  }
+}
 for (const file of [
   'relief.glb',
   'detail.glb',
@@ -72,6 +86,7 @@ put(
   'world.json',
   JSON.stringify({
     ...w,
+    modelRevisions: w.survey ? modelRevisions : undefined,
     guide,
     finishes: existsSync(join(root, 'assets', 'finish.webp')),
     biomes: existsSync(join(root, 'assets', 'biomes.webp')),

@@ -219,7 +219,11 @@ async function run(mode: 'desktop' | 'touch' | 'missing' | 'orbit') {
   page.on('pageerror', (err) => errors.push(err.message))
   page.on('console', (m) => {
     if (m.type() !== 'error') return
-    if (mode === 'missing' && m.location().url === new URL(asset, url).href && m.text().includes('503'))
+    if (
+      mode === 'missing' &&
+      new URL(m.location().url || '/', url).pathname === asset &&
+      m.text().includes('503')
+    )
       return
     errors.push(m.text())
   })

@@ -173,6 +173,12 @@ vec3 swatch(sampler2D sheet,vec2 uv,vec2 corner,vec2 span){
 
 #ifdef SHELTERED
 uniform vec3 districtOrigin;
+#if WELL_COUNT > 0
+uniform vec4 wells[WELL_COUNT];
+#endif
+#if PASSAGES > 0
+uniform vec4 passages[PASSAGES];
+#endif
 
 // Diffuse spill from a small opening. Use a finite radius for each pool
 // so the floor below a sign never diverges at its light source.
@@ -180,6 +186,17 @@ float spill(vec3 delta,vec3 n,float radius){
  float d2=dot(delta,delta);
  float cosine=dot(n,delta)*inversesqrt(d2+.12);
  return (.21+.79*max(0.,cosine))*radius/(radius+d2);
+}
+
+// Integrate a soft light shaft only up to the nearest visible surface.
+// The front wall of a gallery therefore stays dark in every view.
+float lightWell(vec3 eye,vec3 q,vec3 center,vec3 radius) {
+ vec3 a=(eye-center)/radius,axis=(q-eye)/radius;
+ float span=max(.0001,length(axis));
+ vec3 direction=axis/span;
+ float along=-dot(a,direction);
+ vec3 delta=a+direction*along;
+ return exp(-dot(delta,delta))*(smoothstep(-1.,1.,span-along)-smoothstep(-1.,1.,-along));
 }
 
 void main(){
@@ -194,6 +211,38 @@ void main(){
  // Height alone cannot distinguish a deep court from an exposed
  // hillside. Outside the escarpment even low roofs receive daylight.
  float outside=smoothstep(54.,128.,max(abs(q.x),abs(q.z)*.92));
+ float gorge=0.;
+ float arcade=0.;
+ float crossLight=0.;
+ float depthLight=0.;
+ float skyColumn=0.;
+ #if PASSAGES > 0
+ for(int i=0;i<PASSAGES;i++){
+   vec2 local=q.xz-passages[i].xy;
+   vec2 size=passages[i].zw;
+   vec2 margin=abs(local)-size;
+   float side=max(margin.x,margin.y);
+   outside=min(outside,smoothstep(-9.,26.,side));
+   if(max(size.x,size.y)<31.)continue;
+   float open=1.-smoothstep(-7.,18.,side);
+   float lengthwise=max(size.x,size.y);
+   float enclosed=1.-smoothstep(34.,62.,lengthwise);
+   arcade=max(arcade,enclosed*open);
+   gorge=max(gorge,open);
+   vec2 axis=size.x>size.y?vec2(1.,0.):vec2(0.,1.);
+   float slit=dot(local,axis.yx)+.125*q.y-3.;
+   crossLight=max(crossLight,open*(1.-smoothstep(1.,12.+.09*q.y,abs(slit))));
+   vec2 origin=passages[i].xy;
+   // The short galleries are roofed. Their light wells end above the
+   // heads of pedestrians, leaving a clear path along the paving.
+   float stride=lengthwise*.32;
+   vec3 core=vec3(origin.x,18.,origin.y);
+   vec3 throat=mix(vec3(6.7,15.,6.7),vec3(4.,8.,4.),enclosed);
+   vec3 upper=mix(vec3(13.,24.,13.),vec3(5.,12.,5.),enclosed);
+   depthLight+=lightWell(eye,q,core+vec3(axis.x,0.,axis.y)*stride,throat);
+   skyColumn+=lightWell(eye,q,core-vec3(axis.x,-.94,axis.y)*stride,upper);
+ }
+ #endif
  float high=mix(smoothstep(34.,82.,q.y),1.,outside);
  float deep=(1.-smoothstep(8.,40.,q.y))*(1.-outside);
  float overhead=max(0.,N.y);
@@ -224,11 +273,20 @@ void main(){
  float soot=loft*(1.-smoothstep(.234,.529,stain+.143*(wear-.5)));
  tint=mix(tint,vec3(.183,.321,.267),oxide*(.245+.268*copper));
  tint*=.99+.4*(stain-.5)+.255*(wear-.5)-.225*soot;
+ // Smoke darkens the enclosed sides of the upper blocks. Leave the
+ // enamel and the lamps in their original pigment families.
+ float casing=iron*(1.-glass);
+ float masonry=1.-max(iron,lamp);
+ float carbon=gorge*(.39*casing+.32*high*masonry);
+ float value=dot(tint,vec3(.29,.57,.14));
+ tint=mix(tint,vec3(.782,.824,.91)*value,carbon);
+ tint*=1.-gorge*(.16*casing+.17*high+.18*soot);
 
  // Light enters the opening at a steep angle. Its footprint broadens
  // with height while the side galleries stay in violet shadow.
  vec2 projected=q.xz+q.y*vec2(.226,.082);
  float slit=(1.-smoothstep(1.7,10.5+.165*q.y,abs(projected.x-2.)))*(1.-outside);
+ slit=max(slit,crossLight*.87);
  float cuts=brush(projected*vec2(.169,.071));
  float shaft=slit*smoothstep(.46,.725,cuts);
  float skylight=max(0.,dot(N,normalize(vec3(-.25,1.,-.12))));
@@ -242,9 +300,18 @@ void main(){
  float opening=smoothstep(.27,.72,cuts+.26*slit);
  ambient=mix(ambient,vec3(.46,.456,.448)*(.75+.27*overhead+.31*opening),high);
  vec3 cold=mix(vec3(.389,.694,.398),vec3(.564,.733,.305),loft)*shaft*(.2+.8*skylight)*(1.-.32*deep);
+ // Warm light skims the decks and chimney rims. Under them the soft
+ // reflection of the opposite wall is cool and much less directional.
+ float deck=high*crossLight*opening;
+ vec3 shade=vec3(.219,.203,.257)+vec3(.101,.141,.161)*skylight;
+ shade+=vec3(.062,.076,.094)*edge+vec3(.084,.071,.056)*high;
+ ambient=mix(ambient,shade,gorge);
+ cold*=1.-gorge*(.54+.33*high);
  ambient+=vec3(.079,.097,.135)*outside*(.55+.45*overhead);
  key*=mix(.37+.65*opening,.764+.284*opening,outside);
+ key*=1.-gorge*(.47-.43*overhead);
  vec3 color=tint*(ambient+cold+vec3(1.1,.782,.488)*key);
+ color+=vec3(.724,.498,.257)*deck*(.08+.94*overhead)*(.093+tint);
 
  // Stagger the lights on opposite walls of the passage and its galleries.
  // The most distant portal has a broad amber reflection on the paving.
@@ -257,6 +324,7 @@ void main(){
  float entry=spill(vec3(.5,4.6,-25.)-q,N,29.)*deep;
  vec3 litGlass=mix(vec3(.217,.526,.654),vec3(1.,.485,.212),smoothstep(.31,.67,cuts));
  vec3 pools=vec3(1.015,.527,.162)*left+litGlass*right;
+ pools*=1.+arcade*(.14+.62*opening);
  color+=(tint+.053)*(pools*(1.-high)+vec3(1.172,.575,.149)*entry);
 
  // The grazing bands change with the view, while the oxide and chipped
@@ -264,18 +332,28 @@ void main(){
  float shine=max(0.,dot(N,normalize(V+vec3(-.27,.91,-.31))));
  vec3 glint=mix(vec3(.257,.487,.521),vec3(.991,.558,.196),copper);
  glint=mix(glint,vec3(.709,.708,.535),loft*(1.-copper)*.61);
+ glint=mix(glint,mix(vec3(.474,.676,.82),vec3(.95,.713,.445),copper),gorge);
  color+=glint*(.11+.89*iron)*(.34+.66*wear)*
         (pow(shine,31.)*(.186+.59*slit)+rim*rim*(.044+.19*skylight));
- float pane=smoothstep(-.28,.65,reflect(-V,N).y+.21*(wear-.5));
+ float elevation=reflect(-V,N).y+.21*(wear-.5);
+ float pane=smoothstep(-.28,.65,elevation);
  color+=glass*mix(.214*dye,vec3(.135,.242,.233),pane)*(.24+.43*rim+.43*stain);
  color+=loft*rim*rim*iron*opening*mix(vec3(.139,.176,.129),vec3(.319,.154,.058),copper);
+ // A narrow reflection of the opening moves across glass and curved
+ // metal. Tarnish breaks the stripe and leaves a dark edge beside it.
+ float facet=smoothstep(.364,.662,wear+.18*(stain-.5));
+ float band=1.-smoothstep(.018,.138,abs(elevation-.317));
+ float streak=gorge*band*(.26+.74*facet)*(.32+.68*opening);
+ color+=streak*(vec3(.254,.327,.289)*glass+glint*casing*.268);
+ color+=gorge*glass*vec3(.042,.11,.064)*pane*facet;
+ color*=1.-gorge*casing*(1.-facet)*(.31-.13*overhead);
  color+=vec3(.026,.012,.034)*(1.-skylight);
 
  // Daylight through gaps in the overhead lattice lands on the cobbles.
  // Keep the penumbra attached to the architecture as the camera moves.
  float breakLight=smoothstep(.28,.62,cuts)*(.81+.19*stain);
  float street=deep*slit*breakLight*skylight;
- color+=vec3(.21,.247,.126)*street*(.34+.77*tint);
+ color+=mix(vec3(.21,.247,.126),vec3(.211,.183,.118),arcade)*street*(.34+.77*tint);
  color+=vec3(.129,.166,.142)*glass*edge*(.23+.72*pane);
  color*=mix(vec3(1.11,1.14,1.12),vec3(1.09,1.04,.98),high);
  // A light well rises from below the span. Integrate only the part of
@@ -283,14 +361,7 @@ void main(){
  // Ironwork in front stops the ray before it reaches the bright column.
  vec3 well=vec3(0.,33.6,-16.)+vec3(0.,-4.4,-5.9);
  vec3 radius=vec3(6.55,9.25,5.25);
- vec3 a=(eye-well)/radius;
- vec3 axis=(q-eye)/radius;
- float span=max(.0001,length(axis));
- vec3 direction=axis/span;
- float along=-dot(a,direction);
- vec3 offset=a+direction*along;
- float column=smoothstep(-1.,1.,span-along)-smoothstep(-1.,1.,-along);
- float volume=exp(-dot(offset,offset))*column;
+ float volume=lightWell(eye,q,well,radius);
  float tier=smoothstep(13.,29.,q.y)*(1.-smoothstep(39.,53.,q.y));
  float ironwork=tier*iron*(1.-glass);
  color*=1.-.32*ironwork;
@@ -299,11 +370,15 @@ void main(){
  float fog=(1.-exp(-path*mix(.014,.008,deep)))*(.6+.29*slit);
  vec3 mist=mix(vec3(.218,.238,.225),vec3(.278,.288,.202),deep);
  mist=mix(mist,vec3(.653,.56,.431),high);
- color=mix(color,mist,fog*(1.-.52*ironwork)*(1.-outside));
+ color=mix(color,mist,fog*(1.-.52*ironwork)*(1.-outside)*(1.-.545*gorge));
+ float interiorView=1.-smoothstep(68.,126.,eye.y);
+ float distant=gorge*smoothstep(16.,112.,range)*(1.-smoothstep(73.,138.,q.y));
+ vec3 dust=mix(vec3(.223,.247,.263),vec3(.783,.591,.399),high);
+ color=mix(color,dust,distant*(.32+.25*high)*(.28+.72*interiorView));
  // Keep the emerging glow green at the base, thinning to cool grey
  // over the span. Retain the shape of the windows beyond the shaft.
  color+=vec3(.256,.401,.143)*volume;
- color+=vec3(.184,.172,.137)*high*opening*slit*smoothstep(12.,64.,range);
+ color+=vec3(.184,.172,.137)*high*opening*slit*smoothstep(12.,64.,range)*(1.-gorge*(1.-interiorView*.69));
  // Lit paint replaces the diffuse surface response. Preserve variations
  // in the colored panes instead of adding white to every bright face.
  vec3 paneTint=mix(dye,dye*vec3(1.18,.934,.57),loft);
@@ -311,8 +386,27 @@ void main(){
  float side=smoothstep(7.,20.,abs(q.x));
  float above=smoothstep(38.,64.,q.y);
  luminous*=1.-loft*(.264+.178*high+.245*side+.165*above-.102*opening);
+ luminous+=gorge*loft*dye*(.13+.16*facet)*(1.-.7*high);
  color=mix(color,luminous+.314*color,lamp);
- color+=vec3(.009,.018,.012)*slit*(1.-high);
+ float beamPath=smoothstep(6.,22.,range);
+ color+=beamPath*interiorView*(vec3(.133,.211,.066)*min(1.,depthLight)+vec3(.207,.162,.109)*min(1.,skyColumn));
+ // At the rim sunlight catches the upper walks. Retain the localized
+ // green light below the bridges, even looking down from above.
+ float upperView=gorge*(1.-interiorView);
+ color+=upperView*(vec3(.089,.146,.039)*min(1.,depthLight)
+                  +vec3(.126,.096,.062)*min(1.,skyColumn));
+ color+=vec3(.164,.119,.078)*upperView*high*(.56+.44*opening)*smoothstep(70.,163.,range);
+ #if WELL_COUNT > 0
+ for(int i=0;i<WELL_COUNT;i++){
+   vec3 center=wells[i].xyz;
+   float extent=wells[i].w;
+   vec3 amber=vec3(.331,.227,.072);
+   float glimmer=lightWell(eye,q,center,extent*vec3(1.,.75,1.3));
+   color+=amber*(.55*glimmer*beamPath+spill(center-q,N,extent*extent)*(.49+.51*rim));
+ }
+ #endif
+ color*=1.-upperView*.06*(1.-lamp);
+ color+=vec3(.009,.018,.012)*slit*(1.-high)*(1.-gorge);
  // Recede with the adjacent daylight buildings at oblique angles.
  // A steep view should retain the local value and texture of rooftops.
  float distanceWash=outside*smoothstep(148.,475.,range)*(1.-.9*birdseye());
@@ -744,13 +838,23 @@ function surface(fragmentShader: string, vertexColors = false) {
   })
 }
 
-export function paintArchitecture(model: T.Group, sheltered = false, origin = new T.Vector3()) {
+export function paintArchitecture(
+  model: T.Group,
+  sheltered = false,
+  origin = new T.Vector3(),
+  passages: T.Vector4[] = [],
+  wells: T.Vector4[] = [],
+) {
   model.traverse((mesh) => {
     if (!(mesh instanceof T.Mesh)) return
     const painted = (material: T.MeshStandardMaterial) => {
       const finish = surface(masonry, mesh.geometry.hasAttribute('color'))
       if (sheltered) {
         finish.defines.SHELTERED = 1
+        finish.defines.PASSAGES = passages.length
+        finish.defines.WELL_COUNT = wells.length
+        if (wells.length) finish.uniforms.wells = { value: wells }
+        if (passages.length) finish.uniforms.passages = { value: passages }
         finish.uniforms.districtOrigin = { value: origin }
       }
       finish.uniforms.base = { value: material.color ?? new T.Color(0xffffff) }

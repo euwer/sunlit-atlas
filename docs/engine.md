@@ -39,6 +39,8 @@ For a district built below sea level, sculpt the cavity in the local terrain. Su
 
 A sheltered street supports a steeper upward view. Left drag moves across the screen plane at walking height. Reversing the wheel pulls the camera away immediately, including beside walls. Use an optional `vents` list of local `[east, north, height]` triples to place rising steam above outlets. The steam follows the same clock as the water and traffic.
 
+Extend a hollow with optional `passages` for connected gorges. Each passage uses a local `center` and `halfSize` in east and north metres, an interior `clearance` pair for the camera, and a `rim` height. Set `ceiling` to constrain the camera under a low roof. The openings also mask water in both basins. For a warm pool of light, supply `hollow.lamps` as a list of [east, north, elevation, radius] values in local metres.
+
 An optional district `clearance` grid sets minimum camera heights above sea level when orbiting tall buildings. Set `step` in metres, `columns` to the row width and `heights` to a flat array in row order. Use the physical district anchor as the center. Each row runs west to east, starting in the south. The outer five sample intervals ease the camera back to its ordinary orbit. The exact starting view of a stop is preserved until the user turns it.
 
 Two optional WebP data maps extend a continental survey. `assets/finish.webp` is a two-by-two atlas of building surfaces. Use stone and slate across the top and metal and glazed panels across the bottom. Keep the edges clean for mirrored repeats. The older paint sheet remains the fallback. `assets/biomes.webp` covers the chart from west to east with north at the top. Red controls forest cover. Green supplies local light and blue controls warm and cool pigment variation. Green and blue are neutral at 0.5. Both files are loaded as data with mipmaps.
@@ -53,13 +55,15 @@ An optional `assets/guide/guide.json` supplies an index of `champions`, a `regio
 
 The build packs portraits into WebP strips and generates compact panel images. The gallery keeps its full-resolution sources. Each guide image has a content-derived filename. When hosting on another server, allow long-lived private caching for these filenames and revalidate the HTML, scripts and `world.json`. The built-in server does this automatically.
 
-On desktop and mobile, the atlas warms regional portraits, covers and chapter cards two at a time after the map opens. Hovering over a region, touching it or focusing its link prioritizes the first images. The background queue pauses in hidden tabs and skips connections reporting data saver or 2G. Opening a region does not require the city meshes. The survey requests those on approach or when visiting a district.
+On desktop and mobile, the atlas warms regional portraits, covers and chapter cards two at a time after the map opens. Hovering over a region, touching it or focusing its link prioritizes the first images. The background queue pauses in hidden tabs and skips connections reporting data saver or 2G. Opening a region does not require the city meshes. Once the first frame is available, a survey warms one full-resolution mesh at a time. This includes decompression, and the renderer retains the decoded models. Input, high-priority panel imagery, hidden tabs, data saver and slow connections take priority over background work. Visiting a district immediately joins or promotes existing requests. If downloads are still in progress, an early visit can still take time.
 
 After building, `npm run offline` bundles the models, text, interface, fonts and attribution into a single HTML file beside the generated site. Keep review files private when the content requires it. On a browser that restricts local HTML, use the loopback server instead.
 
 ## Geometry and tests
 
-The runtime loads `relief.glb` first. Larger displays request `detail.glb` on zoom. Optional `landmarks.glb` and `groves.glb` layers stream separately. Narrow displays keep the smaller terrain and defer vegetation until closer views. Districts load on visit. Models use vertex colors and Meshopt. A compressed PNG supplies the shoreline and relief lookup. No remote texture or font service is needed.
+The survey build adds a content revision to each GLB request and writes a matching precompressed gzip file. The built-in server gives these responses a private, immutable one-year lifetime. On a static host keep the revision query in the cache key. The offline pack embeds the original GLBs. The detailed land meshes replace the initial terrain once loaded and stay available at every zoom level. Spatial tiles share their geometry and allow the renderer to skip parts outside the camera.
+
+In a standalone atlas, the runtime loads `relief.glb` first. Larger displays request `detail.glb` on zoom. Optional `landmarks.glb` and `groves.glb` layers stream separately. Narrow displays keep the smaller terrain and defer vegetation until closer views. Districts load on visit. Models use vertex colors and Meshopt. A compressed PNG supplies the shoreline and relief lookup. No remote texture or font service is needed.
 
 | File | Triangle limit | File limit |
 | --- | ---: | ---: |

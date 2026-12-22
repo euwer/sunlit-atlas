@@ -128,6 +128,26 @@ export function streetReach(
   return passageReach(x, y, offsetX * outer, offsetY * outer, halfWidth, south, north)
 }
 
+// Each passage describes both its terrain opening and the navigable
+// interior. Prefer the one whose clear floor contains the target.
+export function passageAt(hollow: District['hollow'], x: number, y: number) {
+  const passages = hollow?.passages
+  if (!passages) return
+  let best: (typeof passages)[number] | undefined
+  let score = Infinity
+  for (const part of passages) {
+    const dx = Math.abs(x - part.center[0]),
+      dy = Math.abs(y - part.center[1])
+    if (dx >= part.halfSize[0] || dy >= part.halfSize[1]) continue
+    const distance = Math.max(dx - part.clearance[0], dy - part.clearance[1])
+    if (distance < score) {
+      best = part
+      score = distance
+    }
+  }
+  return best
+}
+
 /** Interpolate surveyed eye clearances. Rows run from south to north
  * around the physical anchor. Heights are metres above the sea datum.
  */

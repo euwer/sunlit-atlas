@@ -8,6 +8,7 @@ import {
   zoomAt,
   minimumPitch,
   passageReach,
+  passageAt,
   streetReach,
   roofHeight,
   surveyDensity,
@@ -128,6 +129,22 @@ test('street orbit follows the view ray inside a narrow passage in every directi
     assert(Math.abs(-1 + dx * reach) <= 4.351)
     assert(4 + dy * reach >= -34.001 && 4 + dy * reach <= 24.001)
   }
+})
+
+test('passage selection follows the clear space through a junction and leaves the outer quay free', () => {
+  const cut: NonNullable<Parameters<typeof passageAt>[0]> = {
+    halfSize: [35, 40],
+    rim: 96,
+    passages: [
+      { center: [0, -60], halfSize: [18, 35], clearance: [3, 30], rim: 87 },
+      { center: [0, -60], halfSize: [16, 5], clearance: [12, 2], rim: 87, ceiling: 5 },
+    ],
+  }
+  assert.equal(passageAt(cut, 0, -60), cut.passages![0])
+  assert.equal(passageAt(cut, 9, -59), cut.passages![1])
+  assert.equal(passageAt(cut, 2, -82), cut.passages![0])
+  assert.equal(passageAt(cut, 24, -65), undefined)
+  assert.equal(passageAt(undefined, 0, 0), undefined)
 })
 
 test('roof clearance follows the physical anchor with a continuous edge', () => {

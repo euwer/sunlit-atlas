@@ -98,6 +98,22 @@ export const book = z
           .strictObject({
             halfSize: z.tuple([z.number().positive(), z.number().positive()]),
             rim: z.number().positive(),
+            lamps: z
+              .array(z.tuple([z.number(), z.number(), z.number(), z.number().positive()]))
+              .max(8)
+              .optional(),
+            passages: z
+              .array(
+                z.strictObject({
+                  center: z.tuple([z.number(), z.number()]),
+                  halfSize: z.tuple([z.number().positive(), z.number().positive()]),
+                  clearance: z.tuple([z.number().positive(), z.number().positive()]),
+                  rim: z.number().positive(),
+                  ceiling: z.number().positive().optional(),
+                }),
+              )
+              .max(16)
+              .optional(),
           })
           .optional(),
         approach: id.optional(),
