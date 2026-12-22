@@ -61,11 +61,11 @@ async function keyboard(page: Page, home: number) {
   await page.waitForFunction((min) => {
     const data = document.querySelector<HTMLCanvasElement>('#view')?.dataset
     return data?.moving === 'false' && Math.abs(Number(data.zoom) - min) < 0.000001
-  }, home * 0.58)
+  }, home)
   const view = await state(page)
-  assert(view.zoom < home, 'Zoom out must extend past the overview')
+  assert.equal(view.zoom, home, 'Zoom out must stop at the overview')
   await page.keyboard.press('Home')
-  const reset = await changed(page, view.zoom, 1)
+  const reset = await state(page)
   assert.equal(reset.zoom, home)
   assert.equal(reset.focus, '')
 }
@@ -178,16 +178,21 @@ async function orbit(page: Page) {
   const back = await changed(page, closer.zoom, -1)
   assert.equal(back.pitch, after.pitch)
   assert.equal(back.yaw, after.yaw)
+  if (!before.focus) {
+    await page.mouse.wheel(0, -240)
+    await changed(page, back.zoom, 1)
+  }
+  const centered = await state(page)
   await page.mouse.down({ button: 'left' })
   await page.mouse.move(width / 2 - 40, height / 2 + 18)
   await page.mouse.up({ button: 'left' })
   await page.waitForFunction((center) => {
     const d = document.querySelector('canvas')?.dataset
     return d?.moving === 'false' && d.center !== center
-  }, back.center)
+  }, centered.center)
   const moved = await state(page)
-  assert.equal(moved.yaw, back.yaw)
-  assert.equal(moved.pitch, back.pitch)
+  assert.equal(moved.yaw, centered.yaw)
+  assert.equal(moved.pitch, centered.pitch)
 }
 async function run(mode: 'desktop' | 'touch' | 'missing' | 'orbit') {
   const mobile = mode === 'touch'
@@ -284,7 +289,9 @@ async function run(mode: 'desktop' | 'touch' | 'missing' | 'orbit') {
           Number(document.querySelector('canvas')?.dataset.yaw) === 0.035,
       )
       await page.locator(pin).click()
-      await page.locator('button.primary[data-enter="' + first.id + '"]').click()
+      await page
+        .locator(':is(button.primary, .region-links button)[data-enter="' + first.id + '"]')
+        .click()
       await page.waitForSelector('#view[data-focus="' + first.id + '"]')
       await orbit(page)
     } else if (mode === 'touch') await pinch(page)

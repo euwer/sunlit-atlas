@@ -91,12 +91,14 @@ export function paintLand(
    void main(){
      vec4 v=modelMatrix*vec4(position,1.);
      #ifdef REGIONAL
-     // Lower distant terrain around a low viewpoint. Keep the horizon clear
-     // even where relief has been vertically exaggerated at atlas scale.
-     float curvature = 1.-smoothstep(185.,1050.,cameraPosition.y);
-     float reach = max(0.,distance(v.xz,cameraPosition.xz)-460.);
-     vec2 over=abs(v.xz)-extent;
-     v.y -= reach*reach*.00036*curvature*smoothstep(0.,260.,max(over.x,over.y));
+     // Scale the atlas' exaggerated heights above the local water datum.
+     // Subtracting a distance squared would cut a rectangular sea through
+     // the mainland at the edge of the inset survey.
+     vec2 outside = max(abs(v.xz)-extent,vec2(0.));
+     float reliefScale = smoothstep(0.,560.,length(outside)) *
+                         (1.-smoothstep(220.,3100.,cameraPosition.y));
+     float datum = max(v.y,18.);
+     v.y = mix(v.y,18.+(datum-18.)*.104,reliefScale*step(18.,v.y));
      #endif
      world=v.xyz/meters+vec3(offset.x,0.,-offset.y); base=color.rgb;
      vec3 transformedNormal=normalMatrix*normal;
@@ -190,12 +192,16 @@ vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow
     vec2 side=vec2(.82*q.x+.71*q.z,q.y+.12*q.x-.07*q.z);
     float broad=fbm(side*vec2(.087,.043))-.47;
     float strata=fbm(side*vec2(.068,.56)+vec2(.82,1.3)*broad)-.47;
-    float crack=abs(fract(side.x*.113+.36*broad+strata*.23)-.5);
+    float crack=abs(fract(side.x*.098+1.6*broad+strata*.41+noise(side*.065))-.5);
     float faceLight=.5+.5*dot(normalWorld,normalize(vec3(-.84,.93,.36)));
-    vec3 limestone=mix(vec3(.24,.215,.242),vec3(.767,.63,.459),faceLight);
-    limestone*=.8+.28*shadow+.28*broad+.33*strata;
-    limestone+=vec3(.09,.085,.067)*smoothstep(.17,.28,strata+.54*broad);
-    limestone*=.85+.15*smoothstep(.0,.082,crack);
+    // Break up the sunlit ledges with stretches of dark, wet rock.
+    float split=smoothstep(.0,.105,crack)*(1.-smoothstep(.2,.48,strata+broad));
+    float dry=smoothstep(.24,8.5,q.y-mix(0.,18.,smoothstep(0.,80.,-q.z))+5.*broad);
+    vec3 limestone=mix(vec3(.18,.161,.191),vec3(.636,.543,.389),faceLight);
+    limestone*=.76+.26*shadow+.38*broad+.28*strata;
+    limestone+=vec3(.107,.086,.055)*smoothstep(.145,.26,strata+.54*broad);
+    limestone*=.74+.26*split;
+    limestone=mix(limestone*vec3(.56,.62,.72)+vec3(.012,.026,.037),limestone,dry);
     col=mix(col,limestone,exposure*(1.-smoothstep(600.,2200.,cameraPosition.y))*.9);
   }
   vec3 current = vec3(.166,.251,.259)*(.92+.12*sun+.13*wash)*(.68+.32*shadow);
@@ -221,25 +227,39 @@ vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow
       vec2 bounds=abs(m)-extent;
       float amount=1.-smoothstep(8.,210.,abs(max(bounds.x,bounds.y)));
       if(amount>0.){
-        float slope=dot(n,normalize(vec3(-.84,.93,-.7)));
+        float join=max(bounds.x,bounds.y);
+        float slope=mix(.63,dot(n,normalize(vec3(-.84,.93,-.7))),smoothstep(3.,70.,abs(join)));
         vec3 dye=pow(max(base,vec3(.0001)),vec3(.4545));
         vec3 seam=mix(dye,vec3(.398,.484,.293),.72)*(.83+.23*slope+.21*(fbm(m*.004)-.45));
 
         color=mix(color,seam,amount);
+      }
+      // Carry one set of marks across the chart boundary in physical metres.
+      float painted=smoothstep(-460.,-64.,max(bounds.x,bounds.y))*(1.-smoothstep(640.,3100.,cameraPosition.y));
+      if(painted>0.){
+        float grain=fbm(m*.021)-.47;
+        vec2 stroke=vec2(m.x+.46*m.y,m.y-.24*m.x)*vec2(.031,.063);
+        float grass=fbm(stroke+2.6*grain)-.45;
+        float gully=smoothstep(.41,.70,fbm(m*.006+grass*.35)+.34*grain);
+        vec3 layer=color*(1.+.39*grain+.21*grass);
+        layer=mix(layer,vec3(.118,.202,.162)+.24*grass,.41*gully);
+        layer+=vec3(.135,.10,.045)*smoothstep(.18,.48,grain+grass);
+        color=mix(color,layer,painted);
       }
     }
     if(extent.x>0.){
       vec3 offsetM=(world-vec3(offset.x,0.,-offset.y))*meters-cameraPosition;
       float span=length(offsetM.xz);
       float gaze=1.-smoothstep(.24,.83,-normalize(offsetM).y);
-      float ground=gaze*(1.-smoothstep(290.,1950.,cameraPosition.y));
+      float ground=gaze*(1.-smoothstep(200.,3100.,cameraPosition.y));
       float ink=dot(color,vec3(.31,.53,.16));
-      float shelf=smoothstep(160.,480.,span)*ground;
+      float shelf=smoothstep(450.,1850.,span)*ground;
       vec3 cliff=vec3(.62,.95,1.16)*ink+vec3(.038,.044,.068);
-      color=mix(color,cliff,shelf*.91);
-      float bank=.153*smoothstep(134.,476.,span)+.39*smoothstep(382.,1050.,span);
+      color=mix(color,cliff,shelf*.38);
+      float bank=.089*smoothstep(320.,820.,span)+.21*smoothstep(840.,2530.,span);
       color=mix(color,vec3(.335,.578,.722),bank*ground);
-      color=mix(color,vec3(.625,.789,.854),smoothstep(995.,2200.,span)*ground*.88);
+      float marine=smoothstep(625.,2350.,span)*(1.-smoothstep(102.,570.,cameraPosition.y));
+      color=mix(color,vec3(.701,.819,.852),max(marine*.81,smoothstep(1800.,9500.,span)*.90)*ground);
     }
     gl_FragColor=vec4(color+.011*(hash(gl_FragCoord.xy)-.5),1.);
    }`,

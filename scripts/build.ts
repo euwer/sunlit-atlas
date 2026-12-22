@@ -1,3 +1,4 @@
+import { loadGuide } from './guide.ts'
 import { fonts } from './fonts.ts'
 import { build } from 'esbuild'
 import { icon } from '../src/icons.ts'
@@ -37,7 +38,7 @@ for (const file of ['landmarks.glb', 'groves.glb', 'pigment.webp', 'chapters.web
   if (existsSync(join(root, 'assets', file))) copy(join(root, 'assets', file), 'assets/' + file)
 put(
   'style.css',
-  ['style', 'chapters', 'rail', 'type', 'cover']
+  ['style', 'chapters', 'rail', 'type', 'cover', 'guide']
     .map((name) => readFileSync('src/' + name + '.css', 'utf8'))
     .join('\n')
     .replace(
@@ -62,6 +63,7 @@ put(
   'world.json',
   JSON.stringify({
     ...w,
+    guide: loadGuide(),
     pigment: existsSync(join(root, 'assets', 'pigment.webp')),
     extras: ['landmarks', 'groves'].filter((name) => existsSync(join(root, 'assets', name + '.glb'))),
   }),

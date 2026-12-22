@@ -10,6 +10,7 @@ const mime: Record<string, string> = {
   '.js': 'text/javascript',
   '.json': 'application/json',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.glb': 'model/gltf-binary',
   '.woff2': 'font/woff2',
@@ -33,7 +34,7 @@ createServer((req, res) => {
     res.writeHead(405).end()
     return
   }
-  const gzip = /gzip/.test(req.headers['accept-encoding'] || '') && !/woff2|png|webp/.test(type)
+  const gzip = /gzip/.test(req.headers['accept-encoding'] || '') && !/woff2|png|webp|jpeg/.test(type)
   res.writeHead(200, {
     'Content-Type': type,
     Vary: 'Accept-Encoding',

@@ -2,11 +2,16 @@ import { viewpointName, article, credits, escape as e, list, matches, route } fr
 import { icon, navIcon, compass } from './icons.ts'
 import { makePins } from './pins.ts'
 import type { World, Place, District } from './schema.ts'
+import { regionalArticle, openChapter, championIndex, type Guide } from './guide.ts'
 import type { Viewer } from './viewer.ts'
 
 declare global {
   interface Window {
-    atlasPack?: { world: World & { extras: string[] }; assets: Record<string, string>; sun: string }
+    atlasPack?: {
+      world: World & { extras: string[]; guide?: Guide }
+      assets: Record<string, string>
+      sun: string
+    }
   }
 }
 const pack = window.atlasPack
@@ -39,7 +44,7 @@ async function start() {
     return
   }
   const viewerModule = import('./viewer.ts')
-  const w: World & { extras: string[] } =
+  const w: World & { extras: string[]; guide?: Guide } =
     pack?.world ?? (await fetch('/world.json').then((r) => r.json()))
   const root = get('#atlas')
   root.innerHTML = `
@@ -70,7 +75,7 @@ async function start() {
  </div>
  <div id="controls" role="group" aria-label="Camera controls">
    <button id="north" aria-label="Reset map orientation">${compass()}</button>
-   <div class="glass">${button('plus', 'Zoom in', 'plus')}${button('minus', 'Zoom out', 'minus')}${button('reset', 'Reset view', 'reset')}</div>
+   <div class="glass">${w.survey ? '<button id="quality" type="button" aria-label="4K rendering" aria-pressed="false"><span>4K</span></button>' : ''}${button('plus', 'Zoom in', 'plus')}${button('minus', 'Zoom out', 'minus')}${button('reset', 'Reset view', 'reset')}</div>
    <div class="glass">${button('labels', 'Toggle labels', 'eye')}${button('tilt', 'Change perspective', 'layers')}</div>
  </div>
  <div id="visiting" class="glass" hidden></div>
@@ -170,6 +175,8 @@ async function start() {
     contents.innerHTML = html
     contents.scrollTop = 0
     panel.dataset.kind = kind
+    panel.classList.toggle('region-guide', !!contents.querySelector('.guide-book'))
+    get('#close').innerHTML = icon(panel.classList.contains('region-guide') ? 'next' : 'close')
     get('#close').focus({ preventScroll: true })
   }
   function hide() {
@@ -184,7 +191,7 @@ async function start() {
       'Atlas index',
       `
     <label class="find">${navIcon('search')}<input type="search" aria-label="Find a place" placeholder="Search names and aliases" value="${e(term)}"></label>
-    <div class="filters"><select aria-label="Type of place">${['', 'region', 'city', 'district', 'landmark', 'realm'].map((t) => `<option value="${t}">${t ? t[0].toUpperCase() + t.slice(1) : 'All places'}</option>`).join('')}</select><span id="count" aria-live="polite"></span></div>
+    <div class="filters"><select aria-label="Type of place">${['', 'region', 'city', 'district', 'landmark', 'realm', ...(w.guide ? ['champions'] : [])].map((t) => `<option value="${t}">${t ? t[0].toUpperCase() + t.slice(1) : 'All places'}</option>`).join('')}</select><span id="count" aria-live="polite"></span></div>
     <div id="results"></div>`,
     )
     const input = get<HTMLInputElement>('.find input'),
@@ -193,6 +200,12 @@ async function start() {
     function update() {
       lastIndex = input.value
       lastGroup = filter.value
+      if (w.guide && lastGroup === 'champions') {
+        const heroes = championIndex(w.guide, lastIndex)
+        get('#count').textContent = heroes.count + ' of ' + w.guide.champions.length
+        get('#results').innerHTML = heroes.html
+        return
+      }
       const results = matches(w.places, lastIndex, lastGroup)
       get('#count').textContent = results.length + ' of ' + w.places.length
       get('#results').innerHTML =
@@ -222,7 +235,7 @@ async function start() {
       `<article><h1>Sunlit Atlas</h1>
    <p class="lead">${w.places.length} entries in ${e(w.title)}. ${w.places.filter((p) => p.point).length} have map positions. You can find every entry in the index.</p>
    <h2>Exploring</h2><p>Drag with the left mouse button to pan. Hold the right button and drag sideways to rotate or vertically to tilt at any distance. On a touchscreen, drag to orbit in a district and use two fingers to pan. Pinch, scroll or double-click to zoom. Select a name to read its story.</p>
-   <p>Use arrow keys to pan, + and − to zoom, Home to reset, / to search and Escape to go back. Q and E rotate the view.</p>
+   <p>${w.survey ? 'The 4K control keeps high resolution during camera moves. Turn it off for a lighter graphics load. ' : ''}Use arrow keys to pan, + and − to zoom, Home to reset, / to search and Escape to go back. Q and E rotate the view.</p>
    <p><a href="${e(location.pathname)}?read=1">Open the text edition ${icon('next')}</a></p>
    <h2>Credits and terms</h2>${credits(w)}</article>`,
     )
@@ -283,7 +296,8 @@ async function start() {
       hide()
       views(district, p)
     } else if (p) {
-      show('place', 'Place guide', article(w, p))
+      const guide = w.guide && regionalArticle(w, p, w.guide)
+      show('place', guide ? p.name : 'Place guide', guide || article(w, p))
       if (p.point) viewer?.focus(p.point, p.kind === 'region' ? 2.5 : 5.2)
       else viewer?.draw()
     } else {
@@ -295,9 +309,11 @@ async function start() {
   function views(district: District, p: Place) {
     visit.innerHTML = `${button('left', 'Rotate left', 'left')}<label for="stop">Viewpoint</label><select id="stop" aria-label="District viewpoint"><option value="">${e(p.name)}</option>${district.stops.map((s, i) => `<option value="${i}">${e(s.name)}</option>`).join('')}</select>${button('right', 'Rotate right', 'right')}`
 
+    visit.dataset.camera = ''
     const select = get<HTMLSelectElement>('#stop')
     const names = district.stops.map((s) => viewpointName(s.name))
     const showStop = (i: number) => {
+      visit.dataset.camera = district.stops[i].dock || 'left'
       select.value = String(i)
       const [x, y, z] = district.stops[i].point
       viewer?.focus([x, y], 2.65, z)
@@ -307,8 +323,10 @@ async function start() {
     if (w.survey && requested >= 0 && here.pathname === route(p)) showStop(requested)
     select.onchange = () => {
       const i = select.value === '' ? -1 : Number(select.value)
-      if (i < 0) void viewer?.setDistrict(district)
-      else showStop(i)
+      if (i < 0) {
+        visit.dataset.camera = ''
+        void viewer?.setDistrict(district)
+      } else showStop(i)
       if (w.survey)
         navigateTo(route(p) + '?visit=1' + (i < 0 ? '' : '&view=' + encodeURIComponent(names[i])))
     }
@@ -407,7 +425,9 @@ async function start() {
     ) {
       ev.preventDefault()
       void navigate(find(el.pathname.split('/')[2]))
-    } else if (el.dataset.mode) chooseMode(el.dataset.mode)
+    } else if (el.dataset.chapter !== undefined && w.guide && selected)
+      openChapter(w, w.guide.regions[selected.id], Number(el.dataset.chapter), el)
+    else if (el.dataset.mode) chooseMode(el.dataset.mode)
     else if (el.dataset.enter) void navigate(find(el.dataset.enter), true, true, el.dataset.view)
     else actions[el.id]?.()
   }

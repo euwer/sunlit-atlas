@@ -57,3 +57,20 @@ test('a 3D stop can illustrate an entry with no chart location', () => {
   const bad = { ...district, stops: [{ ...stop, place: 'missing-harbor' }] }
   assert.throws(() => book.parse({ ...world, districts: [bad] }), /Unknown viewpoint place/)
 })
+
+test('4K mode preserves aspect ratio and respects texture size and pixel budget', () => {
+  for (const [width, height] of [
+    [960, 540],
+    [1280, 720],
+    [1920, 1080],
+    [3840, 2160],
+    [540, 960],
+  ]) {
+    const ratio = surveyDensity(width, height, 1, 8192, true, false, true)
+    assert.equal(Math.max(width, height) * ratio, 3840)
+    assert.equal(Math.min(width, height) * ratio, 2160)
+  }
+  assert(surveyDensity(1280, 720, 1, 2048, false, true, true) * 1280 <= 2048)
+  const square = surveyDensity(1440, 1440, 1, 8192, false, false, true)
+  assert((1440 * square) ** 2 <= 12000001)
+})

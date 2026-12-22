@@ -58,7 +58,18 @@ export function surveyDensity(
   maxTextureSize: number,
   software: boolean,
   coarse: boolean,
+  ultra = false,
 ) {
+  if (ultra) {
+    // A wide screen resolves 3840 × 2160 at 16:9. Other aspects preserve
+    // the composition, including portrait screens, within a 12 MP budget.
+    const edge = Math.max(width, height, 1)
+    return Math.min(
+      maxTextureSize / edge,
+      Math.sqrt(12000000 / Math.max(1, width * height)),
+      Math.max(1, 3840 / edge),
+    )
+  }
   const base = software ? 1.25 : coarse ? 1.5 : 1.75
   const limit = coarse ? 5500000 : software ? 8355840 : 11800000
   const requested = Math.max(base, pixelRatio)

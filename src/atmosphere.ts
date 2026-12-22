@@ -76,47 +76,59 @@ float birdseye() {
  float tilt=smoothstep(.22,.85,viewMatrix[1].z);
  return smoothstep(102.,480.,cameraPosition.y)*mix(.48,1.,tilt);
 }
+// Both the water and the sky continue this band at the far clip plane.
+// The narrow light strip belongs to the sky above the darker sea.
+vec3 horizonColor(vec3 ray) {
+ float west=max(0.,dot(ray.xz,vec2(-.83,-.557)));
+ float gleam=west*west;
+ float rim=1.-smoothstep(.0,.022,abs(ray.y-.004));
+ vec3 sea=mix(vec3(.275,.453,.534),vec3(.492,.663,.738),smoothstep(-.21,-.014,ray.y));
+ // A cooler strip of sea separates the silver water from the cloud base.
+ sea-=vec3(.038,.076,.064)*smoothstep(-.068,-.003,ray.y);
+ vec3 bank=vec3(.786,.887,.916);
+ vec3 color=mix(sea,bank,smoothstep(-.0028,.0038,ray.y));
+ return color+vec3(.096,.074,.042)*(rim+.75*gleam);
+}
 vec3 skyColor(vec3 ray) {
  float slope=max(0.,ray.y);
- vec3 solar=normalize(vec3(-.56,.212,-.848));
+ vec3 solar=normalize(vec3(-.84,.32,-.56));
  float gap=length(ray-solar);
- float glow=exp(-3.75*gap);
- vec3 sky=mix(vec3(.78,.917,.982),vec3(.19,.45,.75),smoothstep(.0,.147,slope));
- vec2 p=ray.xz/(slope+.06);
- float veil=brush(p*1.1);
- float headland=brush(ray.xz*12.)*.083+brush(ray.xz*52.)*.021-.028;
- float cliff=1.-smoothstep(headland-.001,headland+.002,ray.y);
- float behind=1.-smoothstep(headland+.012,headland+.017,ray.y);
- sky=mix(sky,vec3(.47,.725,.813),behind*.36);
- sky=mix(sky,vec3(.24,.545,.648),cliff*.41);
- float cloud=smoothstep(.52,.87,brush(p*2.35+veil*.93)+.19*brush(p*6.4))*smoothstep(.002,.1,slope);
- sky=mix(sky,vec3(1.,.945,.799),cloud*.56);
- sky+=vec3(.215,.12,.033)*glow+(veil-.48)*.105;
+ float glow=exp(-3.9*gap);
+ vec3 blue=mix(vec3(.75,.885,.915),vec3(.155,.37,.576),smoothstep(.0,.425,slope));
+ vec3 sky=blue;
  if(textureSize(art,0).x>1){
-   float bearing=atan(ray.x,-ray.z)+.16+sin(.009*time)*.013;
-   // Wrap without mirroring the same cloud at each sector boundary.
+   // A continuous panorama with an overlap at each repeat. Use angular
+   // gradients before wrapping, so the join survives a slow orbit.
+   float bearing=atan(ray.x,-ray.z)-.393+sin(.009*time)*.013;
    float phase=fract(.5+bearing*(3./6.28318530718));
-   float bias=sin(5.*bearing)*.012+sin(2.*bearing)*.031;
-   float altitude=.514+clamp(slope*.89+.051+bias,0.,.476);
-   float horizontal=.125+.75*phase;
-   vec3 stroke=textureLod(art,vec2(horizontal,altitude),0.).rgb;
-   if(phase<.16||phase>.84){
-     vec3 next=textureLod(art,vec2(horizontal+(phase<.5?.75:-.75),altitude),0.).rgb;
-     stroke=mix(stroke,next,.5*(1.-smoothstep(.0,.16,min(phase,1.-phase))));
+   float bias=sin(5.*bearing)*.015+sin(2.*bearing)*.026;
+   float altitude=.514+clamp(slope*.826+.084+bias,0.,.476);
+   vec2 st=vec2(.1+.8*phase,altitude);
+   vec2 uv=vec2(bearing*.381972,altitude);
+   vec2 gx=dFdx(uv),gy=dFdy(uv);
+   vec3 stroke=textureGrad(art,st,gx,gy).rgb;
+   if(phase<.11||phase>.89){
+     vec3 next=textureGrad(art,st+vec2(phase<.5?.8:-.8,0.),gx,gy).rgb;
+     stroke=mix(stroke,next,.5*(1.-smoothstep(.0,.11,min(phase,1.-phase))));
    }
-   stroke=mix(stroke,vec3(dot(stroke,vec3(.28,.61,.11))),.17);
-   stroke=stroke*vec3(.99,1.,.959)+vec3(.026,.015,.0);
-   sky=mix(sky,stroke,.94*smoothstep(-.026,.041,ray.y)*(1.-smoothstep(.43,.88,ray.y)));
-   sky+=vec3(.15,.102,.056)*glow*.52;
+   // Retain blue light in the shaded cloud masses and reserve pearl for
+   // their bright rims. Keep more blue sky between the billows.
+   float cloud=smoothstep(.22,.62,stroke.r);
+   float lift=smoothstep(.44,.983,dot(stroke,vec3(.32,.54,.14)));
+   vec3 light=mix(vec3(.41,.573,.688),vec3(.997,.99,.958),lift);
+   vec3 air=mix(blue,stroke*vec3(.933,.867,.829)+vec3(.061,.079,.046),.68);
+   vec3 pearl=mix(stroke,light,.77);
+   sky=mix(blue,mix(air,pearl,cloud),smoothstep(-.032,.048,ray.y)*(1.-smoothstep(.43,.88,ray.y)));
+ }else{
+   vec2 p=ray.xz/(slope+.06);
+   float veil=brush(p*1.1);
+   float cloud=smoothstep(.52,.87,brush(p*2.35+veil*.93)+.19*brush(p*6.4));
+   sky=mix(sky,vec3(.959,.972,.946),cloud*smoothstep(.003,.14,slope));
  }
- // Strong side light crosses the cloud bank. Preserve cool zenith blues.
- float horizon=1.-smoothstep(.0,.53,slope);
- float ivory=smoothstep(.55,.88,dot(sky,vec3(.29,.59,.12)));
- sky=mix(sky,sky*vec3(1.09,.962,.829)+vec3(.027,.014,.002),.36+.5*horizon);
- sky=mix(sky,vec3(.94,.705,.46),glow*(.54+.12*ivory));
- sky+=vec3(.34,.21,.095)*glow+vec3(.67,.47,.273)*exp(-17.*gap);
- sky+=vec3(.99,.88,.51)*(1.-smoothstep(.018,.021,gap));
- return mix(vec3(.637,.785,.847),sky,smoothstep(-.044,.009,ray.y));
+ sky=mix(sky,vec3(.996,.866,.651),glow*.42);
+ sky+=vec3(.311,.191,.063)*glow+vec3(.47,.37,.263)*exp(-17.*gap);
+ sky+=vec3(.91,.814,.57)*(1.-smoothstep(.015,.021,gap));
+ return mix(horizonColor(ray),sky,smoothstep(.003,.051,ray.y));
 }
 `
 
@@ -143,11 +155,11 @@ vec3 air(vec3 color,vec3 q,float veil) {
  float dust=pow(max(0.,dot(ray,normalize(vec3(-.72,.1,-.56)))),7.);
  // Keep sunlit limestone distinct from the distant shore. The ground and
  // vegetation share this distance scale, including at the water's edge.
- float bank=.13*smoothstep(130.,295.,span)+.132*smoothstep(260.,525.,span)+.28*smoothstep(435.,1150.,span);
+ float bank=.265*smoothstep(76.,280.,span)+.152*smoothstep(255.,533.,span)+.19*smoothstep(434.,1150.,span);
  float streaks=brush(q.xy*vec2(.014,.007)+q.z*.005);
  float goldBeam=smoothstep(.292,.642,streaks)*dust*smoothstep(80.,315.,span);
  float weight=(bank+.009*dust+.034*goldBeam)*(1.-.91*overhead);
- vec3 haze=mix(vec3(.378,.557,.696),vec3(.872,.718,.511),dust*.45);
+ vec3 haze=mix(vec3(.472,.609,.706),vec3(.894,.821,.703),dust*.39);
  return mix(color,haze,weight);
 }
 void main(){
@@ -162,7 +174,7 @@ void main(){
  vec2 dragged=surface*vec2(4.,.95)+.75*sweep;
  float chips=brush(dragged);
  float cuts=smoothstep(.57,.69,.65*chips+.35*sweep);
- float patina=(sweep-.48)*.32+(chips-.5)*.24+.12*cuts;
+ float patina=(sweep-.48)*.27+(chips-.5)*.132+.072*cuts;
  vec3 tint=pow(max(base*paint,vec3(.001)),vec3(.45));
  float gold=smoothstep(.18,.235,metal);
  float rust=smoothstep(.14,.31,tint.r-tint.g);
@@ -172,6 +184,9 @@ void main(){
  float rim=pow(1.-clamp(dot(N,V),0.,1.),4.)*visibility;
  float glint=pow(max(0.,dot(N,normalize(L+V))),27.);
  float value=dot(tint,vec3(.29,.57,.14));
+ float range=length(cameraPosition-world);
+ float matte=(1.-smoothstep(.0,.009,metal))*(1.-smoothstep(9.,27.,range));
+ vec3 localTint=tint;
  tint=mix(vec3(value),tint,.94);
  tint+=rust*vec3(.041,.02,-.01)+tile*vec3(-.041,.051,.056);
  // Directional facade and roof projections. Sample only the inside of a
@@ -185,32 +200,47 @@ void main(){
     vec2 u=grid*mix(vec2(.121,.126),vec2(.172,.168),roof);
     vec2 st=(fract(u)*.943+.028)*vec2(.25,.5)+vec2(section*.25,0.);
     vec3 surfaceColor=textureGrad(art,st,dFdx(u)*vec2(.25,.5),dFdy(u)*vec2(.25,.5)).rgb;
-    float chip=textureLod(art,vec2(.753,.005)+fract(surface*.031)*vec2(.244,.481),.0).r-.47;
+    vec2 wear=surface*.031;
+    vec2 span=vec2(.244,.481);
+    float chip=textureGrad(art,vec2(.753,.005)+fract(wear)*span,dFdx(wear)*span,dFdy(wear)*span).r-.47;
     float dry=dot(surfaceColor,vec3(.3,.55,.15))-mix(mix(.78,.28,roof),.48,gold);
-    tint*=1.+(.77*dry+.29*chip)*(1.-smoothstep(110.,500.,distance(cameraPosition,world)));
+    tint*=1.+(.55*dry+.245*chip)*(1.-smoothstep(110.,500.,range));
     tint=mix(tint,surfaceColor,.21*gold+.08*roof);
-    if(gold<.3&&roof<.3&&tint.r>.49&&tint.g>.39)tint=mix(tint,vec3(.855,.838,.727),.26);
+    if(gold<.3&&roof<.3&&tint.r>.49&&tint.g>.39)tint=mix(tint,vec3(.893,.87,.777),.36);
  }
- // Cool shadow light from below, warm bounced light above street level.
- vec3 bounce=mix(vec3(.347,.366,.449),vec3(.542,.578,.654),high)*(.945+.24*N.y);
- vec3 sun=vec3(1.19,.937,.624)*pow(key,.778)*visibility;
- float glowBounce=smoothstep(.1,.77,N.z*.62-N.x*.4)*(.57+.43*high);
- bounce+=vec3(.194,.153,.105)*glowBounce;
- // Late sunlight reaches the crowns of buildings in broken bands.
- float washLight=smoothstep(.22,.72,brush(world.xz*.014+world.y*.0035));
- sun*=.82+.24*washLight;
- vec3 color=tint*(bounce+sun)*(.93+patina);
- color+=vec3(.027,.025,.048)*(1.-key);
- // On a steep view keep the sunny roof planes warm without clipping them.
+ // Keep the vertex colors of small matte forms. Directional light
+ // reflected from the paving reveals their shaded faces and folds.
+ tint=mix(tint,localTint,.88*matte);
+ // Sky light fills the shaded walls. The clearer, warmer key from the
+ // west separates roof planes from the cooler streets below.
+ float open=smoothstep(-.16,.83,N.y);
+ vec3 bounce=mix(vec3(.316,.367,.454),vec3(.532,.591,.688),high);
+ bounce*=.954+.19*open+.10*min(N.y,0.);
+ float fill=smoothstep(.11,.77,N.z*.62-N.x*.4)*(.57+.43*high);
+ float cloud=smoothstep(.242,.728,brush(world.xz*.014+world.y*.0035));
+ // Pale surfaces pick up reflected light from the opposite bank. Weight
+ // the broad light by the base pigment, independent of masonry texture.
+ float pale=(1.-gold)*smoothstep(.445,.698,value);
+ bounce+=vec3(.173,.15,.104)*fill;
+ bounce+=vec3(.248,.213,.137)*pale*fill*(.37+.7*cloud);
+ float reflected=matte*(.32+.68*smoothstep(-.55,.75,N.z*.72-N.x*.36-N.y*.55));
+ bounce+=vec3(.252,.213,.164)*reflected;
+ float beam=pow(key,.81)*visibility*(.76+.42*cloud);
+ vec3 sun=vec3(1.039,.974,.802)*beam;
+ vec3 color=tint*(bounce+sun)*(.967+patina);
+ color+=vec3(.022,.026,.057)*(1.-beam);
+ // Compress highlights before writing to the 8-bit scene buffer, leaving
+ // room for the narrow reflection on the sunward edge of raised metal.
  color*=1.-.14*birdseye()*max(0.,N.y);
- color+=vec3(.99,.788,.494)*(rim*.43*key+glint*(.12+metal*.99)*visibility+.29*lantern);
- // Catch reflected sunlight at the edge of raised metal and chip it with age.
- float chased=.36+.43*cuts+.21*smoothstep(.35,.76,sweep);
- color+=gold*vec3(.368,.212,.079)*chased*(.73+.37*high+.5*rim);
+ float sparkle=glint*(.064+.48*metal)*visibility;
+ float chased=.46+.24*cuts+.30*smoothstep(.35,.76,sweep);
+ color+=gold*vec3(.265,.156,.051)*chased*(.54+.35*high+.61*beam);
+ color+=vec3(.981,.871,.645)*(rim*.27*key+sparkle+.195*lantern);
+ vec3 excess=max(color-.785,vec3(0.));
+ color-=excess*excess/(excess+.246);
  float verdigris=smoothstep(.07,.17,metal)*(1.-gold)*smoothstep(.625,.773,sweep-.1*chips);
  color=mix(color,vec3(.19,.435,.39)*(.65+.4*high),verdigris*.485);
- float clouds=smoothstep(.234,.733,brush(world.xz*.011));
- color*=mix(1.,.656+.28*clouds,birdseye());
+ color*=mix(1.,.656+.28*cloud,birdseye());
  color=mix(color,vec3(.29,.375,.414),birdseye()*.18);
  // The aerated streams have the soft highlight of a wet dielectric.
  #ifdef AERATED
@@ -227,6 +257,7 @@ const water =
   light +
   `
 uniform float height, divide, lockWidth,meters;
+uniform mat4 projectionMatrix;
 uniform sampler2D deepField;
 uniform vec3 chart;
 uniform sampler2D field;
@@ -257,58 +288,70 @@ vec3 offshore(vec2 p,float lightness){
  return sea*(.76+.24*lightness);
 }
 
+vec3 chartWater(vec2 p){
+ vec2 q=p/chart.z+chart.xy;
+ vec2 uv=vec2(.5,.5)+q/vec2(200.,-110.);
+ float shore=texture2D(deepField,uv).r;
+ shore=mix(shore,1.,smoothstep(.50,.54,max(abs(uv.x-.5),abs(uv.y-.5))));
+ float broad=brush(q*.068+vec2(time*.013,0.));
+ vec3 blue=offshore(q*3.1+vec2(time*.022,0.),.85);
+ blue=mix(blue*.58,vec3(.21,.32,.366),exp(-shore*shore*2.)*(.46+.47*broad));
+ blue+=vec3(.07,.12,.128)*exp(-17.*shore*shore)*broad;
+ return blue+smoothstep(.52,.85,brush(q*.105+1.66*broad))*.11;
+}
+
 void main(){
  vec3 ray=normalize(world-cameraPosition);
  // Project distant offshore brushwork onto one sea datum to meet cleanly
  // across the change in level. Near piers and wakes, keep the exact world UV.
- float coast=smoothstep(lockWidth,lockWidth*1.65,abs(world.x));
- float shift=world.y*coast/max(.088,-ray.y);
+ float coast=max(smoothstep(lockWidth,lockWidth*1.65,abs(world.x)),
+                 smoothstep(185.,465.,cameraPosition.y));
+ float shift=world.y*coast/max(.012,-ray.y);
  vec2 p=world.xz+ray.xz*shift;
  float d=distance(world,cameraPosition)+shift;
  float overhead=birdseye();
  float farScale=smoothstep(1240.,6200.,cameraPosition.y);
+ // At any camera altitude the last visible strip of the basin must
+ // meet the sky exactly. gl_FragCoord.w is reciprocal view distance.
+ float farClip=projectionMatrix[3][2]/(projectionMatrix[2][2]+1.);
+ float limit=smoothstep(.70,.955,1./(gl_FragCoord.w*farClip));
+ vec3 horizon=horizonColor(ray);
  if(farScale>=1.){
-    vec2 q=p/chart.z+chart.xy;
-    vec2 uv=vec2(.5,.5)+q/vec2(200.,-110.);
-    float shore=texture2D(deepField,uv).r;
-    shore=mix(shore,1.,smoothstep(.50,.54,max(abs(uv.x-.5),abs(uv.y-.5))));
-    float broad=brush(q*.068+vec2(time*.013,0.));
-    vec3 blue=offshore(q*3.1+vec2(time*.022,0.),.85);
-    blue=mix(blue*.58,vec3(.21,.32,.366),exp(-shore*shore*2.)*(.46+.47*broad));
-    blue+=vec3(.07,.12,.128)*exp(-17.*shore*shore)*broad;
-    float vapor=smoothstep(.52,.85,brush(q*.105+1.66*broad));
-    gl_FragColor=vec4(blue+vapor*.11,1.);return;
+    gl_FragColor=vec4(mix(chartWater(p),horizon,limit),1.);return;
  }
  vec2 current=vec2(.14*time,.65*time);
- float h=brush((world.xz-current)*.105);
- float chop=brush((world.xz-current*.37)*vec2(1.61,8.6)+h*2.7);
- float wave=brush((world.xz-current*.69)*vec2(.41,2.1)+h*1.7+sin(time*.88+world.x*.54)*.28);
+ float h=brush((p-current)*.105);
+ float chop=brush((p-current*.37)*vec2(1.61,8.6)+h*2.7);
+ float wave=brush((p-current*.69)*vec2(.41,2.1)+h*1.7+sin(time*.88+p.x*.54)*.28);
  float surf=spray(world);
  float lightness=getShadowMask();
  float upper=mix(smoothstep(height-.6,height,world.y),
                  smoothstep(-160.,210.,-p.y-divide),coast);
  float facing=pow(1.-clamp(-ray.y,0.,1.),2.);
- float line=smoothstep(.54,.65,wave*.69+chop*.31);
+ float line=smoothstep(.51,.69,wave*.69+chop*.31);
  vec3 deep=mix(vec3(.045,.157,.197),vec3(.147,.407,.46),h);
- vec3 shallow=mix(vec3(.159,.331,.414),vec3(.50,.676,.78),facing+.14*wave);
+ vec3 shallow=mix(vec3(.177,.367,.454),vec3(.55,.704,.775),facing+.14*wave);
  vec3 col=mix(deep,shallow,upper);
  col+=vec3(.32,.44,.49)*(.42*(wave-.45)+.25*(chop-.47)+.25*line);
  col*=.52+.48*lightness;
  // Grazing light leaves broken, bright facets in the current. Keep the
  // reflections legible at long range by growing the facets with distance.
- vec2 local=vec2(world.x,world.z+divide);
+ vec2 local=p+vec2(0.,divide);
  float stretch=1./(1.+.006*max(0.,-local.y));
- vec2 ripples=(local-current*.44)*vec2(1.36,mix(7.6,2.4,smoothstep(height-.6,height,world.y)))*stretch;
+ vec2 ripples=(local-current*.44)*vec2(1.36,mix(7.6,2.4,upper))*stretch;
  float flash=wash(ripples+h+sin(time*.92+p.x*.2)*.24)+.31*(chop-.5)+.28*(wave-.5);
  flash+=.82*upper*(wash(ripples*vec2(.79,.43)+12.)-.5);
- float glitter=smoothstep(.758+.095*upper,.843+.119*upper,flash);
+ // Grow the highlight transition with the pixel footprint. Small wave
+ // facets coalesce into flecks instead of switching on and off as we pan.
+ float spread=min(.10,.31*fwidth(flash));
+ float glitter=smoothstep(.75+.104*upper-spread,.88+.133*upper+spread,flash);
  glitter*=1.-.62*smoothstep(88.,260.,cameraPosition.y);
- float lane=pow(max(0.,dot(ray.xz/max(length(ray.xz),.001),normalize(vec2(-.56,-.848)))),12.);
+ float lane=pow(max(0.,dot(ray.xz/max(length(ray.xz),.001),normalize(vec2(-.71,-.72)))),17.);
  float back=smoothstep(65.,234.,d);
- vec3 ivory=vec3(1.,.827,.583);
- col=mix(col,vec3(.239,.451,.56),back*upper*.63);
+ vec3 ivory=vec3(1.,.907,.724);
+ col=mix(col,vec3(.353,.527,.614),back*upper*.65);
  col+=ivory*lane*(.07+.053*upper+.076*wave)*lightness;
- col+=ivory*glitter*(.024+.068*upper+lane*.51)*(.32+.68*lightness)*(1.-.83*smoothstep(.24,.67,-ray.y));
+ col+=ivory*glitter*(.021+.057*upper+lane*.305)*(.32+.68*lightness)*(1.-.83*smoothstep(.24,.67,-ray.y));
  col=mix(col,vec3(.768,.874,.829),surf*smoothstep(.296,.70,chop+.16*wave));
  // The same surface recedes into a cool offshore wash from above. Only
  // shallow rays approach the horizon, regardless of the camera's altitude.
@@ -319,20 +362,15 @@ void main(){
    float shoal=exp(-19.*depth*depth)*(.79+.35*h);
    col=mix(col,offshore(p,lightness)+shoal*vec3(.079,.142,.159),overhead);
  }
- if(farScale>0.) {
-   vec2 q=p/chart.z+chart.xy;
-   vec2 uv=vec2(.5)+q/vec2(200.,-110.);
-   float shore=texture2D(deepField,uv).r;
-   shore=mix(shore,1.,smoothstep(.50,.54,max(abs(uv.x-.5),abs(uv.y-.5))));
-   float broad=brush(q*.068+vec2(time*.013,0.));
-   vec3 blue=mix(offshore(q*3.1+vec2(time*.022,0.),.85)*.58,vec3(.21,.32,.366),exp(-shore*shore*2.)*(.46+.47*broad));
-   blue+=vec3(.07,.12,.128)*exp(-17.*shore*shore)*broad;
-   col=mix(col,blue+smoothstep(.52,.85,brush(q*.105+1.66*broad))*.11,farScale);
- }
- float fog=(1.-smoothstep(.058,.49,-ray.y))*smoothstep(590.,1480.+cameraPosition.y,d);
- col=mix(col,skyColor(ray),fog);
+ if(farScale>0.)col=mix(col,chartWater(p),farScale);
+ float silver=(1.-smoothstep(.085,.44,-ray.y))*(1.-farScale);
+ float fog=silver*smoothstep(515.,4360.+cameraPosition.y,d);
+ col=mix(col,horizon,max(fog,limit));
+ // A broken reflection reaches toward the horizon and vanishes before
+ // the end of the water surface, along with the near ripple pattern.
+ col+=ivory*silver*(.045+.097*lane)*glitter*(1.-limit);
  // Water stores the ripple in alpha for the reflected scene pass.
- gl_FragColor=vec4(col,mix(.08+.47*wave+.19*chop,1.,fog));
+ gl_FragColor=vec4(col,mix(.08+.47*wave+.19*chop,1.,max(farScale,max(fog,limit))));
 }`
 
 const vapor =

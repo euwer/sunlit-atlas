@@ -1,7 +1,7 @@
 /** Bundle a private review copy with embedded assets. No server is used. */
 import { build } from 'esbuild'
 import { join } from 'node:path'
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { output, readWorld } from './world.ts'
 import { article, escape } from '../src/content.ts'
 
@@ -32,6 +32,16 @@ if (w.survey?.continent)
       'assets/' + name,
       name.endsWith('.png') ? 'image/png' : 'image/webp',
     )
+if (existsSync(join(output, 'assets/guide'))) {
+  for (const item of readdirSync(join(output, 'assets/guide'), { recursive: true, encoding: 'utf8' })) {
+    if (!/\.(?:png|jpg|webp)$/.test(item)) continue
+    const name = 'assets/guide/' + item.replaceAll('\\', '/')
+    blobs['/' + name] = data(
+      name,
+      name.endsWith('.webp') ? 'image/webp' : name.endsWith('.jpg') ? 'image/jpeg' : 'image/png',
+    )
+  }
+}
 let css = read('style.css').toString()
 for (const name of ['display.woff2', 'text.woff2', 'assets/chapters.webp']) {
   const value = existsSync(join(output, name))

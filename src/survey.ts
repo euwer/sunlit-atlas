@@ -42,6 +42,14 @@ export async function makeSurvey(
   const device = context.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? context.RENDERER)
   const software = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render/i.test(device)
   const constrained = matchMedia('(pointer:coarse)').matches
+  const quality = document.getElementById('quality')
+  let ultra = !software && !constrained && renderer.capabilities.maxTextureSize >= 4096
+  try {
+    const saved = localStorage.getItem('atlas.render.4k')
+    if (saved !== null) ultra = saved === 'on'
+  } catch {
+    /* Storage is optional in local review files. */
+  }
   const glaze = makeGlaze(renderer)
   const camera = new T.PerspectiveCamera(42, 1, 0.35, 12000)
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
@@ -122,6 +130,11 @@ export async function makeSurvey(
   function resize() {
     width = canvas.clientWidth
     height = canvas.clientHeight
+    if (atlas && target.zoom < fit()) {
+      target = home()
+      view = { ...target }
+      flight = undefined
+    }
     camera.aspect = width / height
     camera.fov = height > width ? 56 : 42
     camera.updateProjectionMatrix()
@@ -134,9 +147,11 @@ export async function makeSurvey(
       renderer.capabilities.maxTextureSize,
       software,
       constrained,
+      ultra,
     )
-    renderer.setSize(width, height, false)
-    renderer.setPixelRatio(ratio)
+    quality?.setAttribute('aria-pressed', String(ultra))
+    canvas.dataset.quality = ultra ? '4K' : 'Auto'
+    renderer.setDrawingBufferSize(width, height, ratio)
     sceneUpdate()
   }
   function draw() {
@@ -384,7 +399,7 @@ export async function makeSurvey(
     const { x, y, z, zoom, tilt, yaw } = view
     const r = range / zoom
     camera.near = Math.max(0.35, r * 0.013)
-    camera.far = Math.max(2900, r * 3.1)
+    camera.far = Math.max(21000, r * 4.25)
     camera.updateProjectionMatrix()
     const horizontal = r * Math.cos(tilt)
     camera.position.set(
@@ -452,9 +467,18 @@ export async function makeSurvey(
   }
   function move() {
     dirty = true
-    target.x = clamp(target.x, east(-100), east(100))
-    target.y = clamp(target.y, north(-55), north(55))
-    target.tilt = clamp(target.tilt, 0.035, 1.52)
+    const panSpace = atlas ? smooth(target.zoom / fit(), 1, 2.4) : 1
+    target.x = clamp(
+      target.x,
+      mix(east(w.center[0]), east(-100), panSpace),
+      mix(east(w.center[0]), east(100), panSpace),
+    )
+    target.y = clamp(
+      target.y,
+      mix(north(w.center[1]), north(-55), panSpace),
+      mix(north(w.center[1]), north(55), panSpace),
+    )
+    target.tilt = clamp(target.tilt, 0.005, 1.52)
     draw()
   }
   // Intersection of a screen ray with the horizontal plane at the focal
@@ -473,7 +497,7 @@ export async function makeSurvey(
     stopFlight()
     const prev = target.zoom
 
-    const min = fit() * 0.58
+    const min = fit()
     const [a, b] = rayOffset(dx, dy)
     const pointed = nearest(target.x + a, target.y + b)
     const pick = getSite(hint)
@@ -500,7 +524,7 @@ export async function makeSurvey(
     // The wheel is a dolly. Make only a small reversible pitch correction
     // over the entire range of the atlas; rotation belongs to the user.
     const pitchBias = (v: number) => 0.12 * smooth(Math.log(v), Math.log(fit()), Math.log(8))
-    target.tilt = clamp(target.tilt + pitchBias(prev) - pitchBias(next), 0.035, 1.52)
+    target.tilt = clamp(target.tilt + pitchBias(prev) - pitchBias(next), 0.005, 1.52)
     target.zoom = next
     if (next < 2.65 && amount < 1) {
       tracking = undefined
@@ -524,7 +548,13 @@ export async function makeSurvey(
       if (amount < 1 && next <= 0.38) intent = undefined
     }
     if (atlas && next < 0.16 && amount < 1) {
-      const approach = clamp((prev - next) / Math.max(1e-6, prev - fit() * 0.6), 0, 1)
+      // End at the framed chart, with no second ring of empty ocean.
+      const approach = clamp((prev - next) / Math.max(1e-6, prev - min), 0, 1)
+      // Raise a low skyline gently over the last two octaves. Base the
+      // blend on progress so a small trackpad delta cannot snap to a new pitch.
+      const lift = (level: number) => 1 - smooth(Math.log(level / min), 0, Math.log(5))
+      const weight = clamp((lift(next) - lift(prev)) / Math.max(1e-6, 1 - lift(prev)), 0, 1)
+      if (target.tilt < 1.095) target.tilt = mix(target.tilt, 1.095, weight)
       target.x = mix(target.x, home().x, approach)
       target.y = mix(target.y, home().y, approach)
       target.z = mix(target.z, 15, approach)
@@ -585,16 +615,26 @@ export async function makeSurvey(
       const chosen = nearest(east(x), north(y)).site
       const local = sites.some((s) => s.x === east(x) && s.y === north(y))
       intent = local ? chosen : undefined
+      const region = !!atlas && !!document.querySelector('#panel.region-guide:not([hidden])')
       target = {
         ...home(),
         x: east(x),
         y: north(y),
         z: local ? chosen.base + 15 : 180,
-        zoom: local ? 1.77 : Math.min(0.175, fit() * zoomLevel),
-        tilt: local ? 0.95 : 1.185,
-        yaw: local ? 0.12 : 0,
+        zoom: region
+          ? Math.min(0.195, fit() * (local ? 4.7 : 2.55))
+          : local
+            ? 1.77
+            : Math.min(0.175, fit() * zoomLevel),
+        tilt: region ? 1.13 : local ? 0.95 : 1.185,
+        yaw: region ? 0 : local ? 0.12 : 0,
       }
-      const [a, b] = rayOffset(width <= 720 ? 0 : -width * 0.135, width <= 720 ? -height * 0.175 : 0)
+      const panel = document.getElementById('panel')
+      const mobile = width <= 720 || height <= 490
+      const [a, b] = rayOffset(
+        mobile ? 0 : -((panel?.clientWidth || width * 0.27) - 48) / 2,
+        mobile ? -Math.min(height * 0.29, (panel?.clientHeight || height * 0.35) * 0.5) : 0,
+      )
       target.x -= a
       target.y -= b
     }
@@ -704,6 +744,17 @@ export async function makeSurvey(
     previousTime = 0
     draw()
   })
+  if (quality)
+    quality.onclick = () => {
+      ultra = !ultra
+      try {
+        localStorage.setItem('atlas.render.4k', ultra ? 'on' : 'off')
+      } catch {
+        /* Use this tab only. */
+      }
+      resize()
+      warn((ultra ? '4K' : 'Auto') + ' · ' + canvas.width + ' × ' + canvas.height)
+    }
   if (!deferCity) await populate()
   ready = true
   new ResizeObserver(resize).observe(canvas.parentElement!)
