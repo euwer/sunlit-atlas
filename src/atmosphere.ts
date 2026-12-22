@@ -671,16 +671,17 @@ void main(){
  vec2 current=vec2(.14*time,.65*time);
  float pool=smoothstep(height-.6,height,world.y);
  float h=brush((p-current)*.105);
- // Intersect two wave trains in the upper sound. The long direction of
- // either field alone would form parallel streaks along the shipping lane.
- vec2 swell=mat2(.85,.527,-.527,.85)*(p-current*.69);
- vec2 breeze=mat2(.92,-.392,.392,.92)*(p-current*.37);
- vec2 ribs=mix((p-current*.37)*vec2(1.61,8.6),breeze*vec2(4.79,1.76),pool);
- vec2 rolls=mix((p-current*.69)*vec2(.41,2.1),swell*vec2(1.47,.53),pool);
+ // The large, slow wash steers the short crests. Bend their fronts
+ // with the current instead of repeating one diagonal over the basin.
+ float wind=wash((p-current*.31)*vec2(.012,.029)+.62*h)-.5;
+ float drift=wash((p-current*.23)*vec2(.052,.073)+vec2(.84*h,1.26*wind));
+ vec2 curl=vec2(2.6*(drift-.5)+.78*wind,1.75*(h-.5)-.63*wind);
+ vec2 swell=mat2(.997,.078,-.078,.997)*(p-current*.69)+curl;
+ vec2 breeze=mat2(.934,-.358,.358,.934)*(p-current*.37)-curl*.46;
+ vec2 ribs=mix((p-current*.37)*vec2(1.61,8.6),breeze*vec2(4.2,2.45),pool);
+ vec2 rolls=mix((p-current*.69)*vec2(.41,2.1),swell*vec2(1.16,.47),pool);
  float chop=brush(ribs+h*2.7);
  float wave=brush(rolls+h*1.7+sin(time*.88+p.x*.54)*.28);
- // At a shallow angle a wave covers many pixels across the channel.
- // Break long specular streaks into short facets where boats pass the quay.
  if(d<93.){
    float nearBank=(1.-smoothstep(42.,93.,d))*(1.-smoothstep(.2,.72,-ray.y));
    float crossWave=brush((p-current*.51)*vec2(1.48,1.05)+vec2(1.61*h,wave));
@@ -697,21 +698,55 @@ void main(){
  float upper=mix(pool,
                  smoothstep(-160.,210.,-local.y),coast);
  upper=mix(upper,.743,bay);
+ // The red channel encodes the square root of the distance to dry
+ // land. A broad, soft lee behind the banks gives way to a dark contact
+ // edge and an occasional short broken line of foam at the waterline.
+ vec2 atlasUV=vec2(.5,.5)+p/vec2(200.,-110.)/meters;
+ vec2 edge=abs(atlasUV-.5);
+ float depth=mix(texture2D(field,atlasUV).r,1.,smoothstep(.42,.50,max(edge.x,edge.y)));
+ float bank=depth*depth*16.*meters;
+ float margin=pool*(1.-overhead)*(1.-smoothstep(220.,470.,d));
+ float lee=margin*(1.-smoothstep(1.,17.+12.*drift,bank+2.25*(wave-.5)));
+ float contact=margin*(1.-smoothstep(.4,4.7,bank));
  float facing=pow(1.-clamp(-ray.y,0.,1.),2.);
  float line=smoothstep(.51,.69,wave*.69+chop*.31);
  vec3 deep=mix(vec3(.045,.157,.197),vec3(.147,.407,.46),h);
  vec3 shallow=mix(vec3(.078,.291,.361),vec3(.418,.658,.736),facing);
- shallow+=vec3(.086,.145,.154)*(h-.44);
+ shallow+=vec3(.096,.145,.144)*(h-.44);
+ shallow+=vec3(.154,.19,.175)*(drift-.5);
  vec3 col=mix(deep,shallow,upper);
- col+=vec3(.32,.44,.49)*(.42*(wave-.45)+.25*(chop-.47)+.25*line);
+ col+=vec3(.32,.44,.49)*(.42*(wave-.45)+.25*(chop-.47)+.25*line)*(1.-.32*pool);
  col*=.52+.48*lightness;
  // Grazing light leaves broken, bright facets in the current. Keep the
  // reflections legible at long range by growing the facets with distance.
  float stretch=1./(1.+.006*mix(max(0.,-local.y),extent,bay));
  vec2 ripples=mix((local-current*.44)*vec2(1.36,7.6)*stretch,
-                   breeze*vec2(2.93,1.14)+vec2(wave,1.63*chop),pool);
+                   swell*vec2(2.98,1.47)+vec2(1.46*wave,1.31*chop),pool);
  float flash=wash(ripples+h+sin(time*.92+p.x*.2)*.24)+.31*(chop-.5)+.28*(wave-.5);
- flash+=.82*upper*(wash(ripples*vec2(.79,.43)+12.)-.5);
+ flash+=.74*upper*(wash(mix(ripples*vec2(.79,.43),breeze*vec2(1.86,1.37),pool)+12.)-.5);
+ // At grazing angles one pixel spans a long strip of water. Introduce
+ // larger broken facets before the finer crests disappear into their mips.
+ float footprint=length(fwidth(p));
+ float distant=smoothstep(.22,1.2,footprint);
+ vec2 fetch=(p-current*.84)*vec2(.49,.59)+vec2(2.1*drift,.93*h);
+ float fleck=wash(fetch+vec2(10.27,8.48))-.5;
+ float lace=wash(breeze*vec2(6.7,4.14)+vec2(1.3*chop,1.82*drift))-.5;
+ flash+=pool*(.57*lace+(.18+.82*distant)*fleck);
+ // At eye level the metre-scale swell fills the foreground. Short
+ // crossing capillary waves break the cloud reflections into strokes.
+ // Keep both fields stationary in the water and filter them out before
+ // they can alias, without changing the open channel seen from the hill.
+ float nearPool=pool*(1.-smoothstep(7.,23.,cameraPosition.y-world.y))
+                    *(1.-smoothstep(15.,48.,d));
+ float teeth=0.;
+ if(nearPool>0.){
+   vec2 crestUV=(p-.16*current)+vec2(.085*chop,.072*wave);
+   float tips=wash(mat2(.993,.117,-.117,.993)*crestUV*vec2(16.3,5.5)+vec2(lace,1.9*fleck));
+   float crosscut=wash(mat2(.891,-.454,.454,.891)*(p-.09*current)*vec2(26.,14.)
+                       +vec2(1.7*chop,wave));
+   teeth=.82*(tips-.5)+.46*(crosscut-.5);
+   flash=mix(flash,.46*flash+.25+teeth,nearPool);
+ }
  // Grow the highlight transition with the pixel footprint. Small wave
  // facets coalesce into flecks instead of switching on and off as we pan.
  float spread=min(.10,.31*fwidth(flash));
@@ -723,7 +758,6 @@ void main(){
  col=mix(col,vec3(.353,.527,.614),back*upper*.65);
  // Low frequency wind survives minification where the smaller ripples
  // no longer cover a whole pixel. It stays anchored as the camera turns.
- float wind=wash((p-current*.31)*vec2(.012,.029)+.62*h)-.5;
  col+=bay*vec3(.107,.135,.138)*(wind+.52*(h-.5));
  col+=ivory*lane*(.07+.053*upper+.076*wave)*lightness;
  col+=ivory*glitter*(.021+.057*upper+lane*.305)*(.32+.68*lightness)*(1.-.83*smoothstep(.24,.67,-ray.y));
@@ -737,24 +771,24 @@ void main(){
  // the upper channel. Reuse its wave field so the highlights travel with
  // the crests and disappear as the mip chain filters them at the horizon.
  float skim=pool*(1.-smoothstep(.12,.77,-ray.y))*(1.-smoothstep(76.,235.,cameraPosition.y));
- // Keep the sparkle in irregular pools of light, separated by open water.
- float lit=smoothstep(.31,.77,h+wind*.78);
- float facet=smoothstep(.63-spread,.89+spread,flash)*smoothstep(.36,.67,wave);
- facet*=.32+.68*lit;
- col+=skim*(vec3(.089,.118,.165)*(wave-.63)
-            +vec3(.321,.307,.248)*facet*(.26+.74*lightness));
+ // Reflected skylight comes in broad patches with calm intervals,
+ // underlaid by blue-green strokes and picked out by a few warm glints.
+ float lit=smoothstep(.36,.73,.56*h+.44*drift+.4*wind);
+ float breakLight=smoothstep(.34,.70,wave+.21*(chop-.5)+.19*fleck);
+ float facet=smoothstep(.70-spread,.92+spread,flash)*breakLight;
+ float pearl=lit*(.003+.081*breakLight)+(.21+.79*lit)*facet*.61;
+ // Darken the lee of each crest. Only the small sunward lips carry
+ // the full sky value. Broad swells remain blue between them.
+ float lip=smoothstep(.19,.42,teeth+.135*(chop-.5))*smoothstep(.31,.67,wave);
+ col+=nearPool*(vec3(.118,.188,.225)*teeth-vec3(.023,.055,.061)*(1.-facing));
+ pearl=mix(pearl,.39*pearl+(.17+.16*lit)*lip,nearPool);
+ col+=skim*(vec3(.079,.125,.166)*(wave-.59+.47*lace+.36*fleck)
+            +vec3(.82,.795,.686)*pearl*(.18+.82*lightness));
+ vec3 shade=vec3(.036,.122,.167)+vec3(.052,.086,.092)*(h+wave-.93);
+ col=mix(col,shade,.58*lee+.26*contact);
+ float foam=(1.-smoothstep(.48,2.3,bank))*smoothstep(.51,.76,chop+.26*(wave-.45)+.21*fleck);
+ col+=vec3(.173,.252,.224)*foam*margin;
  col=mix(col,vec3(.768,.874,.829),surf*smoothstep(.296,.70,chop+.16*wave));
- // The red channel stores the square root of the local shore distance.
- // Use the same sample for chart shoals and for the lee of the cliffs.
- vec2 atlasUV=vec2(.5,.5)+p/vec2(200.,-110.)/meters;
- vec2 edge=abs(atlasUV-.5);
- float depth=mix(texture2D(field,atlasUV).r,1.,smoothstep(.42,.50,max(edge.x,edge.y)));
- float bank=depth*depth*16.*meters;
- float margin=pool*(1.-overhead)*(1.-smoothstep(220.,470.,d));
- float shelter=margin*(1.-smoothstep(0.,13.+8.*h,bank));
- col=mix(col,vec3(.039,.162,.178)+.09*(h-.45),.51*shelter);
- float foam=(1.-smoothstep(.8,2.9,bank))*smoothstep(.49,.74,chop+.26*(wave-.45));
- col+=vec3(.194,.308,.304)*foam*margin;
  if(overhead>0.){
    float shoal=exp(-19.*depth*depth)*(.79+.35*h);
    col=mix(col,offshore(p,lightness)+shoal*vec3(.079,.142,.159),overhead);
@@ -765,9 +799,10 @@ void main(){
  col=mix(col,horizon,max(fog,limit));
  // A broken reflection reaches toward the horizon and vanishes before
  // the end of the water surface, along with the near ripple pattern.
- col+=ivory*silver*(.045+.097*lane)*glitter*(1.-limit);
+ col+=ivory*silver*(.045+.097*lane)*glitter*(1.-limit)*(1.-.86*lee);
  // Water stores the ripple in alpha for the reflected scene pass.
- gl_FragColor=vec4(col,mix(.08+.47*wave+.19*chop,1.,max(farScale,max(fog,limit))));
+ float normalSlip=.47*(wave-.5)+.19*(chop-.5)+pool*(.17*fleck+.18*lace)+nearPool*.29*teeth;
+ gl_FragColor=vec4(col,mix(clamp(.41+normalSlip,.09,.69),1.,max(farScale,max(fog,limit))));
 }`
 
 const vapor =

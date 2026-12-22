@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { modelStore, modelURL, warmModels } from '../src/model-stream.ts'
+import { decodeQueue, modelStore, modelURL, warmModels } from '../src/model-stream.ts'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -249,4 +249,91 @@ test('a plain connection hint without event methods respects data saver', async 
   await Promise.resolve()
   assert.equal(calls, 1)
   assert.equal(b.queued(), 0)
+})
+
+test('moving frames never block the first detail or starve later ones', async (t) => {
+  const b = browser(t)
+  let time = 0
+  const queue = decodeQueue(() => time)
+  queue.frame(true, 16, false)
+  await queue.wait()
+  assert.equal(b.queued(), 0)
+  const ready: string[] = []
+  const a = queue.wait().then(() => ready.push('core'))
+  const c = queue.wait().then(() => ready.push('shore'))
+  assert.equal(b.queued(), 1)
+  await Promise.resolve()
+  assert.deepEqual(ready, [])
+  time = 48
+  b.step()
+  await a
+  assert.deepEqual(ready, ['core'])
+  time += 48
+  b.step()
+  await c
+  assert.deepEqual(ready, ['core', 'shore'])
+  assert.equal(b.queued(), 0)
+})
+
+test('expensive moving frames batch ready layers with a bounded delay', async (t) => {
+  const b = browser(t)
+  let time = 0
+  const queue = decodeQueue(() => time)
+  queue.frame(true, 650, true)
+  await queue.wait()
+  const done = Promise.all([queue.wait(), queue.wait()])
+  assert.equal(b.queued(), 1)
+  time += 160
+  b.step()
+  await done
+  assert.equal(b.queued(), 0)
+})
+
+test('a settled or reduced-motion view decodes pending upgrades without an extra render', async (t) => {
+  const b = browser(t)
+  const queue = decodeQueue(() => 0)
+  queue.frame(true, 16, false)
+  await queue.wait()
+  const pending = queue.wait()
+  assert.equal(b.queued(), 1)
+  queue.frame(false, 16, false)
+  await pending
+  await Promise.all([queue.wait(), queue.wait()])
+  assert.equal(b.queued(), 0)
+})
+
+test('hiding the tab suspends timers and visibility resumes all ready work', async (t) => {
+  const b = browser(t)
+  let time = 0
+  const queue = decodeQueue(() => time)
+  queue.frame(true, 22, true)
+  await queue.wait()
+  let count = 0
+  const a = queue.wait().then(() => count++)
+  assert.equal(b.queued(), 1)
+  b.hide(true)
+  queue.visibilityChanged()
+  const c = queue.wait().then(() => count++)
+  await Promise.resolve()
+  assert.equal(count, 0)
+  assert.equal(b.queued(), 0)
+  time += 600
+  b.hide(false)
+  queue.visibilityChanged()
+  await Promise.all([a, c])
+  assert.equal(count, 2)
+  assert.equal(b.queued(), 0)
+})
+
+test('direct demand retries one transient error without duplicating successful reads', async () => {
+  let tries = 0
+  const store = modelStore(async (id) => {
+    if (!tries++) throw Object.assign(Error('unavailable'), { status: 503 })
+    return id
+  })
+  const a = store('pier', 'high')
+  assert.equal(store('pier', 'high'), a)
+  assert.equal(await a, 'pier')
+  assert.equal(await store('pier'), 'pier')
+  assert.equal(tries, 2)
 })

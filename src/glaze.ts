@@ -48,7 +48,7 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
    }
    // March the reflected ray through this frame's depth, taking short steps
    // along hulls and progressively longer steps toward distant banks.
-   vec3 reflection(vec3 col,float ripple,float range){
+   vec3 reflection(vec3 col,float ripple,float swell,float range){
      vec2 focal=vec2(lens[0][0],lens[1][1]);
      float distant=smoothstep(130.,328.,range);
      vec3 origin=vec3((coord*2.-1.)/focal,-1.)*range;
@@ -56,23 +56,43 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      // At water level the opposite wall is much farther down the ray
      // than a boat hull. Stretch the later samples, keeping the near ones
      // and the tap count. Wave slopes break up the vertical reflections.
-     float grazing=1.-smoothstep(.16,.68,abs(dot(ray,up)));
-     float reach=.24;
-     vec2 scatter=vec2(ripple-.405,ripple-.432)*vec2(.048,.048+.128*grazing);
+     float angle=abs(dot(ray,up));
+     float grazing=1.-smoothstep(.16,.68,angle);
+     // Camera elevation relative to this particular pool, in view space.
+     float low=(1.-smoothstep(7.,23.,abs(dot(origin,up))))*(1.-smoothstep(20.,64.,range));
+     // Use connected, world-anchored disturbances instead of a fixed
+     // projected step edge. The shorter ripples slide the reflected
+     // silhouette sideways, the broader swell moves it along the bank.
+     float fine=ripple-.41;
+     float roll=clamp(swell-.41,-.09,.09);
+     float reach=.24+clamp(.65*fine-.37*roll,-.083,.095);
+     vec2 scatter=vec2(.246*fine-.136*roll,(.052+.185*grazing)*roll+.098*fine);
+     scatter+=low*vec2(.124*fine+.076*roll,.105*fine-.178*roll);
      for(int i=0;i<11;i++){
        vec3 q=origin+ray*reach;
-       vec2 uv=.5-.5*q.xy*focal/q.z+scatter*min(1.,.52*reach);
+       vec2 slope=scatter*min(1.,.18*reach);
+       vec2 uv=.5-.5*q.xy*focal/q.z+slope;
        if(q.z>=0. || any(greaterThan(abs(uv-.5),vec2(.5))))break;
        float gap=-q.z-distanceAt(textureLod(sceneDepth,uv,0.).r);
-       if(gap>0. && gap<.42*reach+.29){
-          vec4 hit=textureLod(sceneColor,uv,1.);
-          if(hit.a>.82){
-            float strength=(.48-.31*abs(dot(ray,up)))*(1.-smoothstep(6.,58.+126.*grazing,reach));
-            strength*=smoothstep(.82,.98,hit.a)*(1.-smoothstep(.23,.48,gap/(reach+.64)));
-            float foam=(1.-smoothstep(.2,1.79,reach))*smoothstep(.36,.525,ripple);
-            vec3 tint=hit.rgb*vec3(.69,.86,.96)+vec3(.004,.032,.048);
+       if(gap>0. && gap<.58*reach+.29){
+          // Reproject to the depth of the wall instead of using the far
+          // end of each step. This keeps reflected banks in one piece.
+          float contact=max(.0,reach-.87*gap/max(.25,-ray.z));
+          vec3 bank=origin+ray*contact;
+          vec2 st=.5-.5*bank.xy*focal/bank.z+slope;
+          vec4 hit=textureLod(sceneColor,st,1.);
+          if(hit.a>.73){
+            float strength=(.52-.31*angle)*(1.-smoothstep(8.,82.+127.*grazing,contact));
+            float confidence=smoothstep(.73,.98,hit.a)*(1.-smoothstep(.21,.56,gap/(reach+.64)));
+            strength*=confidence*(1.-smoothstep(.45,.5,max(abs(st.x-.5),abs(st.y-.5))));
+            // Preserve the reflection at a hull or a cliff's foot. Farther
+            // from contact, a low view sees the bank broken by small waves.
+            float spread=low*smoothstep(1.5,15.,contact);
+            strength*=1.-spread*(.43+.32*smoothstep(.035,.18,abs(fine)));
+            float foam=(1.-smoothstep(.2,1.79,contact))*smoothstep(.36,.525,ripple);
+            vec3 tint=hit.rgb*vec3(.785,.825,.904)+vec3(.001,.027,.049);
             col=mix(col,tint,strength*(1.-distant));
-            col+=vec3(.248,.314,.298)*foam*(1.-distant);
+            col+=vec3(.214,.267,.255)*foam*(1.-distant);
             break;
           }
        }
@@ -152,7 +172,7 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      float pin=smoothstep(.24,.55,min(c.r,min(c.g,c.b))-surround);
      col*=1.-.29*pin*(1.-smoothstep(.24,.51,nearLight))*district;
      if(raw.a<.722 && range<328.){
-       col=reflection(col,raw.a,range);
+       col=reflection(col,raw.a,narrow.a,range);
        vec3 tint=mix(vec3(.846,.919,.966),vec3(1.,.995,.968),smoothstep(.24,.81,value(col)));
        col*=mix(tint,vec3(1.),smoothstep(130.,328.,range));
      }

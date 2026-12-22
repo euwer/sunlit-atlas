@@ -101,7 +101,9 @@ export function paintLand(
   inset?: number,
   biomes: T.Texture | null = null,
   cuts: { origin: T.Vector3; span: T.Vector4 }[] = [],
+  canal?: { level: number; divide: number },
 ) {
+  const stoneFaces = group.userData.terrain === true
   const material = new T.ShaderMaterial({
     lights: true,
     defines: { ...(origin ? { REGIONAL: 1 } : {}), OPENINGS: cuts.length },
@@ -114,6 +116,8 @@ export function paintLand(
       biomeField: { value: biomes },
       pigmentGrain: { value: groundPigment },
       openings: { value: cuts },
+      stoneFaces: { value: stoneFaces },
+      basin: { value: new T.Vector2(canal?.level ?? 0, -(canal?.divide ?? 0)) },
       field: { value: field },
     },
     vertexColors: true,
@@ -149,6 +153,8 @@ export function paintLand(
    uniform float meters;
    uniform vec2 offset,extent;
    uniform bool receiveShadow;
+   uniform vec2 basin;
+   uniform bool stoneFaces;
    #include <shadowmask_pars_fragment>
    varying vec3 world,base,norm,point;
    uniform sampler2D field,pigmentMap,biomeField,pigmentGrain;
@@ -239,13 +245,86 @@ export function paintLand(
      return texture2D(pigmentGrain,metres/256.)-.5;
    }
 
+   #ifndef REGIONAL
+   // Carry the same long beds around corners. A pair of projections
+   // keeps the grain on the intact face of steep and oblique cuts.
+   vec3 limestone(vec3 m,vec3 n,float sun,float sea,vec4 bank,vec4 fold,float width,vec3 dye,vec4 grain) {
+     vec2 w=n.zx*n.zx;
+     float height=m.y+dot(m.xz,vec2(.061,-.092))+3.7*bank.r+2.1*fold.g;
+     vec2 along=m.xz+vec2(.115,-.138)*height;
+     vec4 x=textureLod(pigmentGrain,vec2(.145*along.x,.21*height)/256.,0.);
+     vec4 z=textureLod(pigmentGrain,vec2(.145*along.y,.21*height)/256.,0.);
+     vec4 slab=mix(x,z,w.y/(w.x+w.y+.001))-.5;
+     float bed=height+.86*slab.r+.29*slab.a;
+     vec2 strata=vec2(.024*m.x+.031*m.z+.6*slab.a,.247*bed);
+     vec4 stratum=textureLod(pigmentGrain,strata/256.,0.)-.5;
+     // Stagger the short marks across the dominant face and turn the
+     // fine chisel marks diagonally through the bedding.
+     float side=w.x>w.y?along.x:along.y;
+     vec2 uv=vec2(side+.47*slab.b,bed+.22*slab.r);
+     float lod=log2(max(.001,width));
+     vec4 cleft=textureLod(pigmentGrain,uv*vec2(.94,.647)/256.,lod+.1)-.5;
+     vec2 u=mat2(.926,.378,-.378,.926)*uv+.23*cleft.rb;
+     vec4 chips=textureLod(pigmentGrain,u*vec2(.77,2.38)/256.,lod+1.4)-.5;
+     vec4 run=textureLod(pigmentGrain,(uv*vec2(4.44,3.38)+chips.rb)/256.,lod+2.43)-.5;
+     float detail=1.-smoothstep(.2,.8,width);
+     float facet=slab.g+.46*cleft.a+.21*run.g;
+     float block=smoothstep(-.043,.061,facet+.31*slab.r);
+     float band=stratum.r+.36*slab.r+.26*cleft.r+.21*chips.g;
+     float bench=smoothstep(-.073,.027,band);
+     float recess=1.-smoothstep(.047,.139,abs(band+.115));
+     float lip=1.-smoothstep(.019,.087,abs(band-.046));
+     float joint=slab.b+.235*cleft.b+.046*run.b;
+     float deep=(1.-smoothstep(.013,.057,abs(joint)))*smoothstep(-.13,.22,slab.r+cleft.g);
+     float sunlit=smoothstep(.054,.946,sun+.31*facet+.21*stratum.g);
+     float patina=smoothstep(-.23,.24,.68*slab.r+.61*bank.b+.56*chips.r+.24*run.a);
+     float ridge=smoothstep(-.076,.05,chips.g+.55*chips.a+.24*cleft.g+.32*run.r);
+     float light=.566*sunlit+.116*block+.159*bench+.067*ridge+.038;
+     light+=.129*(stratum.g+.57*cleft.g+.42*chips.b+.655*run.g);
+     light-=.153*recess*(.54+.46*block);
+     float cool=1.-smoothstep(.13,.41,light);
+     vec3 stone=mix(vec3(.129,.123,.144),vec3(.805,.683,.505),light);
+     stone+=vec3(.021,.048,.083)*cool;
+     stone+=vec3(.089,.043,.005)*(patina-.42);
+     stone*=1.-.255*deep*detail;
+     stone+=vec3(.191,.153,.102)*lip*(.34+.66*sunlit)*detail*smoothstep(-.34,.14,cleft.a+slab.b);
+     if(stoneFaces){
+       // Retain mineral caps and the baked shadow of each detached
+       // ledge. Flat caps take their finer grain from the overhead map.
+       float up=smoothstep(.5,.91,abs(n.y));
+       vec3 face=dye*(.592+.446*sunlit+.153*grain.g+.128*bank.b);
+       face+=vec3(.029,.044,.067)*(1.-sunlit);
+       stone=mix(stone,face,.33+.5*up);
+       stone*=.69+.41*smoothstep(.146,.684,dot(dye,vec3(.3,.56,.14)));
+     }
+     float lichen=smoothstep(.15,.43,slab.a+.56*cleft.r+.28*chips.a);
+     stone=mix(stone,vec3(.182,.247,.155)*(.84+.51*sunlit),lichen*.4);
+     // The first wet ledge picks up the diffuse blue-green of the basin.
+     // The reflected fill recedes gradually beneath the overhang.
+     float rise=m.y-sea+1.19*slab.r+.49*run.r;
+     float dry=smoothstep(.14,3.16,rise);
+     float bounce=(1.-smoothstep(1.1,9.6,rise))*(.54+.46*max(0.,1.-n.y));
+     vec3 wet=stone*vec3(.35,.404,.489)+vec3(.052,.085,.112);
+     stone=mix(wet,stone,dry)+vec3(.009,.039,.061)*bounce*(1.-.6*sunlit);
+     return stone;
+   }
+   #endif
+
    void main(){
      vec2 uv=vec2(.5+world.x/200.,.5-world.z/110.);
      vec3 dye=pow(max(base,vec3(.0001)),vec3(.4545));
      float shadow=getShadowMask();
      vec3 n=normalize(norm);
+     #ifndef REGIONAL
+     if(stoneFaces&&!gl_FrontFacing)n=-n;
+     #endif
      float sun=dot(n,normalize(vec3(-.84,.68,-.25)));
+     #ifdef REGIONAL
      Ground g=groundAt(dye,uv,sun,texture2D(field,uv).gb);
+     #else
+     Ground g=Ground(dye,1.,0.,0.,0.,0.,0.,0.);
+     if(!stoneFaces)g=groundAt(dye,uv,sun,texture2D(field,uv).gb);
+     #endif
      vec3 m=point;
      // Color and illumination are anchored to the survey, independent of
      // its UV density. Let the moving footprint choose how many marks fit.
@@ -352,6 +431,32 @@ export function paintLand(
        ice+=vec3(.135,.139,.135)*(fold.a+.52*marks)*close;
        col=mix(col,ice,snow*(.158+.18*close));
        col+=vec3(.035,.06,.085)*(1.-lit)*g.cold*stone;
+       #ifndef REGIONAL
+       float local=(1.-smoothstep(.54,2.1,width))*(1.-smoothstep(432.,1264.,length(toEye)));
+       float footprint=max(length(dFdx(m)),length(dFdy(m)));
+       if(stoneFaces){
+         col=dye*(.676+.315*lit+.149*fold.r);
+       }
+       float level=basin.x*step(m.z,basin.y);
+       if(local>.001&&m.y>level-.5){
+         // The shelf field is zero inland. Sample a broad footprint just
+         // seaward of the slope to follow headlands and both lock basins.
+         vec2 shelfUV=uv+vec2(n.x,-n.z)*14./(vec2(200.,110.)*meters);
+         float shore=stoneFaces?1.:smoothstep(.003,.051,textureLod(field,shelfUV,4.74).r);
+         float relief=stoneFaces?1.:smoothstep(.064,.395,slope+.074*g.rock);
+         float cliff=relief*local*shore;
+         float rise=m.y-level+.85*grain.b+1.57*blade.g;
+         float fringe=(1.-smoothstep(.4,4.7,rise))*local*shore;
+         float ledgeLight=smoothstep(-.156,.22,blade.r+.54*grain.g+.33*bank.b);
+         vec3 shingle=mix(vec3(.172,.217,.254),vec3(.55,.445,.327),ledgeLight);
+         shingle*=.684+.23*sun+.15*smoothstep(.4,2.45,rise);
+         col=mix(col,shingle,.79*fringe);
+         if(cliff>.001){
+           vec3 coast=limestone(m,n,sun,level,bank,fold,min(footprint,3.4*width),dye,grain);
+           col=mix(col,coast,cliff*.963);
+         }
+       }
+       #endif
        vec3 highlight=max(col-.79,vec3(0.));
        col-=highlight*highlight/(highlight+.29);
      }

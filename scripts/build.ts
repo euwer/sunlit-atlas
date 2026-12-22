@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { makeLod } from './lod.ts'
 import type { ModelLods } from '../src/refinement.ts'
 import { loadGuide } from './guide.ts'
@@ -63,6 +64,36 @@ for (const file of [
   'biomes.webp',
 ])
   if (existsSync(join(root, 'assets', file))) copy(join(root, 'assets', file), 'assets/' + file)
+// Distance and shadow masks are data, not photographs. Keep the source
+// PNGs for the offline viewer; ship lossless WebP only when it is smaller.
+const surveyTextures: Record<string, string> = {}
+if (w.survey?.continent) {
+  for (const file of [
+    'field.png',
+    'continent-field.png',
+    'pigment.webp',
+    'continent-pigment.webp',
+    'paint.webp',
+    'finish.webp',
+    'biomes.webp',
+  ]) {
+    const path = join(root, 'assets', file)
+    if (!existsSync(path)) continue
+    let name = file
+    if (file.endsWith('.png')) {
+      const input = readFileSync(path)
+      const encoded = await sharp(input).webp({ lossless: true, effort: 5 }).toBuffer()
+      if (encoded.length < input.length) {
+        const pixels = (bytes: Buffer) => sharp(bytes).ensureAlpha().raw().toBuffer()
+        if ((await pixels(input)).equals(await pixels(encoded))) {
+          name = file.replace('.png', '.webp')
+          writeFileSync(join(output, 'assets', name), encoded)
+        }
+      }
+    }
+    surveyTextures[file] = '/assets/' + name
+  }
+}
 // Write the lightweight meshes only into the web build. The offline
 // package embeds the full originals, never another copy of each layer.
 const modelLods: ModelLods = {}
@@ -108,6 +139,7 @@ put(
   'world.json',
   JSON.stringify({
     ...w,
+    surveyTextures: w.survey?.continent ? surveyTextures : undefined,
     modelLods: w.survey?.continent ? modelLods : undefined,
     modelRevisions: w.survey ? modelRevisions : undefined,
     guide,
@@ -137,6 +169,25 @@ const scenePreload = w.survey
         .filter(([file]) => file.endsWith('.js') && !file.endsWith('/app.js'))
         .map(([file]) => '<link rel="modulepreload" href="/' + file.split('/').pop() + '">'),
     ].join('')
+  : ''
+// Discover the renderer's shared inputs before the JS module graph and
+// world manifest finish loading. Text-only visits never need WebGL assets.
+const firstSurvey = w.survey?.continent
+  ? `<script>
+if(location.hash!=="#index" && !location.search.includes("read=1")){
+  for(const [url, type] of ${JSON.stringify([
+    ...['relief', 'continent'].map((id) => ['/assets/' + id + '.glb?v=' + modelRevisions[id], 'fetch']),
+    ...Object.values(surveyTextures).map((path) => [path, 'image']),
+  ])}){
+    const link=document.createElement("link")
+    link.rel="preload"
+    link.as=type
+    link.crossOrigin="anonymous"
+    link.href=url
+    document.head.append(link)
+  }
+}
+</script>`
   : ''
 function page(p?: Place) {
   const path = p ? route(p) : '/'
@@ -169,7 +220,7 @@ function page(p?: Place) {
 <meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(summary)}">
 <meta name="theme-color" content="#081b24">${w.private ? '<meta name="robots" content="noindex,nofollow">' : '<link rel="canonical" href="' + e(base + path) + '">'}
 <link rel="icon" href="/sun.svg"><link rel="preload" href="/display.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/text.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/style.css">${scenePreload}${preload}<script type="module" src="/app.js"></script></head>
+<link rel="stylesheet" href="/style.css">${scenePreload}${preload}${firstSurvey}<script type="module" src="/app.js"></script></head>
 <body><main id="reading"><nav><a href="/">Sunlit Atlas · ${e(w.title)}</a> · <a href="#index">Place index</a> · <a href="${e(w.source)}">Source ${icon('out')}</a></nav>
 ${p ? article(w, p, false) : `<h1>${e(w.title)}</h1><p>${e(summary)}</p>`}
 <h2 id="index">Place index</h2>${list(w.places)}<footer>${credits(w)}</footer></main>

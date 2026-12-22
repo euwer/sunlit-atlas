@@ -13,8 +13,16 @@ import {
 import { makeBackdrop } from './backdrop.ts'
 import { makeGlaze } from './glaze.ts'
 import { paintLand } from './materials.ts'
-import { modelStore, modelURL, warmModels } from './model-stream.ts'
-import { layerBounds, rankLayer, refinementQueue, type ModelLods } from './refinement.ts'
+import { decodeQueue, modelStore, modelURL, warmModels } from './model-stream.ts'
+import {
+  byRank,
+  entranceLayers,
+  layerBounds,
+  rankLayer,
+  refinementQueue,
+  requestedView,
+  type ModelLods,
+} from './refinement.ts'
 import { splitTerrain } from './terrain-tiles.ts'
 import { applyDolly, focusTerrain, pickDolly, samePick, wheelFactor, type Dolly } from './dolly.ts'
 import { clamp, minimumPitch, streetReach, roofHeight, surveyDensity, passageAt } from './camera.ts'
@@ -35,6 +43,7 @@ export async function makeSurvey(
     biomes?: boolean
     modelLods?: ModelLods
     modelRevisions?: Record<string, string>
+    surveyTextures?: Record<string, string>
   },
   overlay: Overlay,
   warn: (s: string) => void,
@@ -85,11 +94,13 @@ export async function makeSurvey(
     return depth
   }
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  const decodes = decodeQueue()
   const asset = modelStore(async (id, priority) => {
     if (window.atlasPack) return (await loader.loadAsync(modelURL(id))).scene
     const response = await fetch(modelURL(id, w.modelRevisions), { priority })
     if (!response.ok) throw Object.assign(Error('Could not load ' + id), { status: response.status })
     const bytes = await response.arrayBuffer()
+    if (previews.has(id)) await decodes.wait()
     return (await loader.parseAsync(bytes, '/assets/')).scene
   })
   const sun = new T.DirectionalLight(0xffece1, 2.4)
@@ -229,8 +240,7 @@ export async function makeSurvey(
     }),
   )
   const owners = new Map(layers.map(({ id, site }) => [id, site]))
-  function releasePreview(id: string) {
-    const mesh = previews.get(id)
+  function releasePreview(id: string, mesh = previews.get(id)) {
     if (!mesh) return
     mesh.removeFromParent()
     mesh.traverse((node) => {
@@ -257,8 +267,12 @@ export async function makeSurvey(
       }
       return work
     }
-    const job = asset(key, background ? 'low' : 'auto')
+    const job = asset(key, background ? 'low' : 'high')
       .then((mesh) => {
+        if (key !== id && loaded.has(id)) {
+          releasePreview(id, mesh)
+          return true
+        }
         mesh.position.set(site.x, site.base, -site.y)
         paintArchitecture(
           mesh,
@@ -302,6 +316,55 @@ export async function makeSurvey(
   const refine = refinementQueue((id) => model(id, owners.get(id)!))
   const frustum = new T.Frustum()
   const transform = new T.Matrix4()
+  function firstLayers(site: Site, pose: Orbit) {
+    const r = range / pose.zoom
+    const { x, y, z, tilt, yaw } = pose
+    const center = new T.Vector3(x, z, -y)
+    const aspect = (canvas.clientWidth || innerWidth) / (canvas.clientHeight || innerHeight)
+    const shot = new T.PerspectiveCamera(aspect < 1 ? 56 : 42, aspect, 0.35, 12000)
+    shot.position.set(
+      x + Math.sin(yaw) * r * Math.cos(tilt),
+      z + Math.sin(tilt) * r,
+      -y + Math.cos(yaw) * r * Math.cos(tilt),
+    )
+    if (site.d.hollow && insideCut(site, pose)) {
+      const part = passageAt(site.d.hollow, x - site.x, y - site.y)
+      const ceiling = site.base + (part?.rim ?? site.d.hollow.rim) + 12
+      shot.position.y += smooth(r, 34, 86) * Math.max(0, ceiling - shot.position.y)
+    }
+    shot.lookAt(center)
+    shot.updateMatrixWorld()
+    frustum.setFromProjectionMatrix(
+      transform.multiplyMatrices(shot.projectionMatrix, shot.matrixWorldInverse),
+    )
+    const visible = layers.flatMap(({ id, site: owner, bounds }) => {
+      if (owner !== site || !bounds || !frustum.intersectsBox(bounds.box)) return []
+      return [{ id, rank: rankLayer(bounds, shot.position, center, true, true, r) }]
+    })
+    return entranceLayers(site.d.id, visible)
+  }
+  function plan(ids: string[]) {
+    if (document.hidden) return
+    fillSkyline.update(ids.filter((id) => !previews.has(id) && !loaded.has(id)))
+    refine.update(ids.filter((id) => previews.has(id)))
+  }
+  function stopPose(
+    site: Site,
+    point: [number, number, number],
+    camera?: [number, number, number],
+  ): Orbit {
+    const [x, y, z] = point
+    const [radius, tilt, yaw] = camera ?? [50, 0.39, x > 0 ? -0.3 : 0.27]
+    return { x: site.x + x, y: site.y + y, z: site.base + z, zoom: range / radius, tilt, yaw }
+  }
+  function enter(site: Site, stop?: District['stops'][number]) {
+    const pose = stop ? stopPose(site, stop.point, stop.camera) : station(site)
+    const ids = firstLayers(site, pose)
+    const ready = Promise.all(ids.map((id) => model(id, site, false, true))).then(
+      (results) => results[ids.indexOf(site.d.id)],
+    )
+    return { site, stop, pose, ids, ready }
+  }
   function updateLayers(radius: number, district?: Site) {
     if (!lods) return
     if (radius > 4200 || document.hidden) {
@@ -321,34 +384,33 @@ export async function makeSurvey(
       if (!previews.has(id)) {
         const distance = bounds.box.distanceToPoint(aim)
         if ((own || visible) && distance < 2250 && !pending.has(id))
-          skyline.push({ id, rank: (own ? 0 : 800) + distance })
+          skyline.push({ id, rank: (own ? 0 : 800) + (visible ? 0 : 500) + distance })
         continue
       }
       const rank = rankLayer(bounds, camera.position, aim, visible, own, radius)
       if (Number.isFinite(rank)) priorities.push({ id, rank })
     }
-    const byRank = (items: typeof priorities) => items.sort((a, b) => a.rank - b.rank).map((p) => p.id)
     fillSkyline.update(byRank(skyline))
     refine.update(byRank(priorities))
   }
-  window.addEventListener('online', () => {
-    refine.retry()
-    fillSkyline.retry()
-    draw()
-  })
   const loadArchitecture = () => layers.map(({ id, site }) => model(id, site))
-  const direct = new URLSearchParams(location.search).has('visit')
-    ? getSite(location.pathname.split('/')[2])
+  const startURL = new URL(location.href)
+  const direct = startURL.searchParams.has('visit')
+    ? getSite(startURL.pathname.split('/')[2])
     : undefined
-  // Direct arrivals start their skyline in parallel with the terrain.
-  const entrance =
-    lods && direct ? Promise.all(idsFor(direct).map((id) => model(id, direct, false, true))) : undefined
+  // Only the visible previews compete with the critical terrain files.
+  // Reuse the same promise when the app hands the route to setDistrict.
+  let entrance = lods && direct ? enter(direct, requestedView(direct.d, startURL)) : undefined
   const deferCity = !!atlas && !window.atlasPack && (!!lods || !direct)
   const stations = deferCity ? null : loadArchitecture()
+  const texture = (file: string) =>
+    new T.TextureLoader().loadAsync(
+      (!window.atlasPack && w.surveyTextures?.[file]) || '/assets/' + file,
+    )
   const landscape = Promise.all([
-    asset('relief'),
-    new T.TextureLoader().loadAsync('/assets/field.png'),
-    new T.TextureLoader().loadAsync('/assets/pigment.webp').catch(() => null),
+    asset('relief', 'high'),
+    texture('field.png'),
+    texture('pigment.webp').catch(() => null),
   ])
 
   let upgrading = false
@@ -357,12 +419,12 @@ export async function makeSurvey(
   let loadRegion: ((background?: boolean) => Promise<void>) | undefined
   if (atlas) {
     const optionalSheet = (enabled: boolean | undefined, file: string) =>
-      enabled ? new T.TextureLoader().loadAsync('/assets/' + file + '.webp').catch(() => null) : null
+      enabled ? texture(file + '.webp').catch(() => null) : null
     const [far, coast, farPigment, art, finishes, biomes] = await Promise.all([
-      asset('continent'),
-      new T.TextureLoader().loadAsync('/assets/continent-field.png'),
-      new T.TextureLoader().loadAsync('/assets/continent-pigment.webp'),
-      new T.TextureLoader().loadAsync('/assets/paint.webp'),
+      asset('continent', 'high'),
+      texture('continent-field.png'),
+      texture('continent-pigment.webp'),
+      texture('paint.webp'),
       optionalSheet(w.finishes, 'finish'),
       optionalSheet(w.biomes, 'biomes'),
     ])
@@ -440,12 +502,27 @@ export async function makeSurvey(
       )
     if (w.extras.includes('groves'))
       jobs.push(
-        asset('groves')
+        asset('groves', 'high')
           .then((banks) => {
             banks.scale.setScalar(meters)
             paintArchitecture(banks)
+            banks.traverse((part) => {
+              if (part.userData.terrain === true)
+                paintLand(
+                  part,
+                  field,
+                  pigment,
+                  meters,
+                  undefined,
+                  atlas ? meters : undefined,
+                  null,
+                  fissures,
+                  canal,
+                )
+            })
             backdrop.add(banks)
             loaded.add('groves')
+            sceneUpdate()
           })
           .catch(() => warn('Planting details unavailable.')),
       )
@@ -469,7 +546,7 @@ export async function makeSurvey(
   function terrain(g: T.Group, tile = false) {
     g.scale.setScalar(meters)
     if (tile) splitTerrain(g)
-    paintLand(g, field, pigment, meters, undefined, atlas ? meters : undefined, null, fissures)
+    paintLand(g, field, pigment, meters, undefined, atlas ? meters : undefined, null, fissures, canal)
     backdrop.add(g)
   }
   terrain(grid)
@@ -574,6 +651,7 @@ export async function makeSurvey(
     move()
   }
   function render(now: number) {
+    const start = performance.now()
     frame = 0
     const dt = last ? clamp(now - last, 1, 64) : 16
     if (!motion.matches && previousTime) simulation += clamp((now - previousTime) / 1000, 0, 1.25)
@@ -717,8 +795,14 @@ export async function makeSurvey(
     camera.updateMatrixWorld()
     const { site, distance } = nearest(x, y)
     const close = distance < Math.max(154, site.d.width * 0.56)
-    updateLayers(r, bookmark ?? (intent && zoom > 1.35 ? intent : close ? site : undefined))
-    if (!upgrading && Math.max(zoom, target.zoom) > 0.047 && (!lods || zoom < 1.35 || distance > 1200))
+    // Keep the destination ahead of scenery that briefly crosses a flight.
+    if (!flight && !entering)
+      updateLayers(r, bookmark ?? (intent && zoom > 1.35 ? intent : close ? site : undefined))
+    if (
+      !upgrading &&
+      Math.max(zoom, target.zoom) > 0.047 &&
+      (!lods || (zoom < 1.35 && target.zoom < 1.35) || (!flight && distance > 1200))
+    )
       void loadRegion?.()
     if (!city && target.zoom > 0.22 && nearest(target.x, target.y).distance < 2200) void streamCity()
     if (shadowPending && zoom >= 0.075) {
@@ -753,6 +837,7 @@ export async function makeSurvey(
     backdrop.prepare(!tracking && !active && !motion.matches && !dirty && animated && !document.hidden)
     dirty = false
     glaze(scene, camera)
+    decodes.frame(moving, Math.max(dt, performance.now() - start), constrained || software)
     sampled = false
     canvas.dataset.rendered = 'true'
     canvas.dataset.zoom = zoom.toFixed(7)
@@ -952,33 +1037,37 @@ export async function makeSurvey(
     move()
   }
   let request = 0
+  let entering = false
   async function setDistrict(d?: District) {
     tracking = undefined
     bookmark = undefined
     const ticket = ++request
+    entering = !!d
     if (!d) return true
     const site = getSite(d.id)!
     refine.retry()
     fillSkyline.retry()
-    const main = model(d.id, site, false, !!lods)
-    if (lods) {
-      // An immediate camera switch can face an outer layer rather than
-      // the district centre. Preserve the current view until it is ready.
-      const edges = idsFor(site)
-        .slice(1)
-        .map((id) => model(id, site, false, true))
-      if (motion.matches) {
-        const center = station(site)
-        const core = layers.find(({ id }) => id === d.id)?.bounds
-        if (!core?.box.containsPoint(new T.Vector3(center.x, center.z, -center.y)))
-          await Promise.all(edges)
-      }
-    } else void streamCity()
-    const available = await main
+    refine.update([])
+    fillSkyline.update([])
+    // The selector updates history in the same event as setDistrict().
+    // For a return to the overview, allow that URL change to finish.
+    await Promise.resolve()
     if (request !== ticket) return false
+    const stop = lods ? requestedView(site.d, new URL(location.href)) : undefined
+    const next = !lods
+      ? undefined
+      : entrance?.site === site && entrance.stop === stop
+        ? entrance
+        : enter(site, stop)
+    entrance = undefined
+    const available = await (next?.ready ?? model(d.id, site))
+    if (request !== ticket) return false
+    entering = false
     if (!available) throw Error('Missing architecture')
     intent = site
-    travelTo(station(site))
+    if (next) plan(next.ids)
+    void streamCity()
+    travelTo(next?.pose ?? station(site))
     return true
   }
   function focus([x, y]: Point, zoomLevel: number, z = 0) {
@@ -989,16 +1078,8 @@ export async function makeSurvey(
       bookmark = intent
       stopYaw = stop?.camera?.[2] ?? 0
       tracking = stop?.track ? w.traffic?.find((t) => t.flight && t.model === stop.track) : undefined
-      const [radius, tilt, yaw] = stop?.camera ?? [50, 0.39, x > 0 ? -0.3 : 0.27]
-      target = {
-        ...station(intent),
-        x: intent.x + x,
-        y: intent.y + y,
-        z: intent.base + z,
-        zoom: range / radius,
-        tilt,
-        yaw,
-      }
+      target = stopPose(intent, [x, y, z], stop?.camera)
+      if (lods) plan(firstLayers(intent, target))
     } else {
       const chosen = nearest(east(x), north(y)).site
       const local = sites.some((s) => s.x === east(x) && s.y === north(y))
@@ -1130,9 +1211,20 @@ export async function makeSurvey(
     renderer.shadowMap.needsUpdate = true
     draw()
   })
+  window.addEventListener('online', () => {
+    refine.retry()
+    fillSkyline.retry()
+    if (!loaded.has('continent-detail')) upgrading = false
+    if (!loaded.has('detail')) detailRequested = false
+    draw()
+  })
   document.addEventListener('visibilitychange', () => {
     previousTime = 0
-    if (!document.hidden) draw()
+    decodes.visibilityChanged()
+    if (document.hidden) {
+      fillSkyline.update([])
+      refine.update([])
+    } else draw()
   })
   motion.addEventListener('change', () => {
     previousTime = 0
@@ -1149,7 +1241,7 @@ export async function makeSurvey(
       resize()
       warn((ultra ? '4K' : 'Auto') + ' · ' + canvas.width + ' × ' + canvas.height)
     }
-  if (entrance) await entrance
+  if (entrance) await entrance.ready
   if (!deferCity) await streamCity()
   ready = true
   new ResizeObserver(resize).observe(canvas.parentElement!)
@@ -1178,7 +1270,14 @@ export async function makeSurvey(
         ...[...extras].map((id) => () => asset(id, 'low')),
         () => streamCity(),
       ],
-      () => !!pointers.size || !!flight || document.querySelector('dialog[open]') !== null,
+      () =>
+        !!pointers.size ||
+        !!flight ||
+        entering ||
+        canvas.dataset.moving === 'true' ||
+        refine.busy ||
+        fillSkyline.busy ||
+        document.querySelector('dialog[open]') !== null,
     )
   }
   return {
@@ -1191,6 +1290,7 @@ export async function makeSurvey(
     draw: sceneUpdate,
     cancel: () => {
       request++
+      entering = false
     },
   }
 }

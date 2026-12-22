@@ -1,4 +1,6 @@
 import { Box3, Vector3 } from 'three'
+import { viewpointName } from './content.ts'
+import type { District } from './schema.ts'
 
 export type ModelLods = Record<
   string,
@@ -36,8 +38,37 @@ export function rankLayer(
   const focus = bounds.box.distanceToPoint(aim)
   const close = ownDistrict && radius < 300 && focus < 650
   if (!close && (!visible || distance > bounds.reach)) return Infinity
+  // A large coastal layer can contain the camera and its subject. Cap the
+  // size penalty so a close view of that shore beats the next district.
+  const scale = Math.max(1.7, Math.min(3, 275 / Math.max(1, radius)))
   return (
-    (visible ? 0 : 1500) + (ownDistrict ? 0 : 450) + focus * 3 + distance * 0.5 + bounds.span * 0.45
+    (visible ? 0 : 1500) +
+    (ownDistrict ? 0 : 450) +
+    focus * scale +
+    distance * 0.21 +
+    Math.min(bounds.span * 0.45, 275)
+  )
+}
+
+export type RankedLayer = { id: string; rank: number }
+
+export function byRank(items: RankedLayer[]) {
+  return items.sort((a, b) => a.rank - b.rank).map(({ id }) => id)
+}
+
+// The district anchor is needed for navigation, but the opening shot can
+// be several blocks away from it. Let the remaining skyline stream in.
+export function entranceLayers(anchor: string, visible: RankedLayer[]) {
+  const first = byRank(visible.filter(({ rank }) => Number.isFinite(rank))).slice(0, 3)
+  return [...new Set([...first, anchor])]
+}
+
+export function requestedView(district: Pick<District, 'id' | 'stops'>, url: URL) {
+  const name = url.searchParams.get('view')
+  if (!name || !url.searchParams.has('visit') || url.pathname.split('/')[2] !== district.id) return
+  return (
+    district.stops.find((stop) => viewpointName(stop.name) === name) ??
+    district.stops.find((stop) => stop.previousSlug === name)
   )
 }
 
@@ -48,19 +79,26 @@ export function refinementQueue(load: (id: string) => Promise<boolean>) {
   const active = new Set<string>()
   const failed = new Set<string>()
   let queued: string[] = []
+  function finish(id: string, ok: boolean) {
+    if (!ok) failed.add(id)
+    active.delete(id)
+    fill()
+  }
   function fill() {
     while (active.size < 2 && queued.length) {
       const id = queued.shift()!
       if (active.has(id) || failed.has(id)) continue
       active.add(id)
-      void load(id).then((ok) => {
-        if (!ok) failed.add(id)
-        active.delete(id)
-        fill()
-      })
+      void load(id).then(
+        (ok) => finish(id, ok),
+        () => finish(id, false),
+      )
     }
   }
   return {
+    get busy() {
+      return active.size > 0
+    },
     update(ids: string[]) {
       queued = ids.filter((id) => !active.has(id))
       fill()

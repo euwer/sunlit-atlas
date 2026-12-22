@@ -174,7 +174,13 @@ export function checkSite(world: World, assets: string[]) {
   const origin = new URL(process.env.SITE_URL || 'http://localhost:3000').origin
   const files = new Set(['world.json', 'robots.txt', ...assets.map((name) => 'assets/' + name)])
   if (world.survey?.continent) {
-    const { modelLods, modelRevisions } = JSON.parse(readFileSync(join(output, 'world.json'), 'utf8'))
+    const { modelLods, modelRevisions, surveyTextures } = JSON.parse(
+      readFileSync(join(output, 'world.json'), 'utf8'),
+    )
+    for (const path of Object.values(surveyTextures as Record<string, string>)) {
+      assert.match(path, /^\/assets\/[a-z-]+\.(?:png|webp)$/)
+      files.add(path.slice(1))
+    }
     for (const { id, approach, extensions } of world.districts) {
       for (const layer of [id, ...(extensions ?? []), ...(approach ? [approach] : [])]) {
         const name = modelLods?.[layer]?.preview
