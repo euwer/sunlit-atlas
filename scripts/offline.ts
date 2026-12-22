@@ -14,6 +14,10 @@ for (const name of [
   'detail',
   'groves',
   'landmarks',
+  'continent',
+  'continent-detail',
+  ...w.districts.flatMap((d) => d.extensions || []),
+  ...(w.traffic || []).map((t) => t.model),
   ...w.districts.flatMap((d) => [d.id, ...(d.approach ? [d.approach] : [])]),
 ]) {
   const path = 'assets/' + name + '.glb'
@@ -22,6 +26,12 @@ for (const name of [
 blobs['/assets/field.png'] = data('assets/field.png', 'image/png')
 if (existsSync(join(output, 'assets/pigment.webp')))
   blobs['/assets/pigment.webp'] = data('assets/pigment.webp', 'image/webp')
+if (w.survey?.continent)
+  for (const name of ['continent-field.png', 'continent-pigment.webp', 'paint.webp'])
+    blobs['/assets/' + name] = data(
+      'assets/' + name,
+      name.endsWith('.png') ? 'image/png' : 'image/webp',
+    )
 let css = read('style.css').toString()
 for (const name of ['display.woff2', 'text.woff2', 'assets/chapters.webp']) {
   const value = existsSync(join(output, name))

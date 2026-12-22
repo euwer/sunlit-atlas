@@ -3,9 +3,14 @@ import * as T from 'three'
 // The district shaders paint directly into the display palette. The alpha
 // channel carries water ripples to this pass and is opaque on solid surfaces.
 export function makeGlaze(renderer: T.WebGLRenderer) {
+  const gl = renderer.getContext()
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  const device = gl.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)
+  const software = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render/i.test(device)
   const size = new T.Vector2()
   const buffer = new T.WebGLRenderTarget(1, 1, {
-    samples: 0,
+    generateMipmaps: true,
+    minFilter: T.LinearMipmapNearestFilter,
     depthTexture: new T.DepthTexture(1, 1),
   })
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
@@ -18,6 +23,9 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
         sceneColor: { value: buffer.texture },
         sceneDepth: { value: buffer.depthTexture },
         size: { value: size },
+        district: { value: 1 },
+        aerial: { value: 0 },
+        coverage: { value: false },
         lens: { value: projection },
         up: { value: up },
       },
@@ -29,6 +37,8 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
    varying vec2 coord;
    uniform sampler2D sceneColor,sceneDepth;
    uniform vec2 size;
+   uniform float district, aerial;
+   uniform bool coverage;
    uniform mat4 lens;
    uniform vec3 up;
    float hash(vec2 p){
@@ -36,28 +46,26 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      k+=dot(k,k.yzx+33.33);
      return fract((k.x+k.y)*k.z);
    }
-   float depth(vec2 uv){
-     float z=texture2D(sceneDepth,uv).r*2.-1.;
+   float distanceAt(float sampleZ){
+     float z=sampleZ*2.-1.;
      return lens[3][2]/(z+lens[2][2]);
    }
    // March the reflected ray through this frame's depth, taking short steps
    // along hulls and progressively longer steps toward distant banks.
-   vec3 reflection(vec3 col,float ripple){
+   vec3 reflection(vec3 col,float ripple,float range){
      vec2 focal=vec2(lens[0][0],lens[1][1]);
-     float range=depth(coord);
      float distant=smoothstep(130.,328.,range);
-     if(distant>=1.)return col;
      vec3 origin=vec3((coord*2.-1.)/focal,-1.)*range;
      vec3 ray=reflect(normalize(origin),up);
      float reach=.24;
      vec2 scatter=vec2(ripple-.405,ripple-.432)*.048;
-     for(int i=0;i<14;i++){
+     for(int i=0;i<11;i++){
        vec3 q=origin+ray*reach;
        vec2 uv=.5-.5*q.xy*focal/q.z+scatter*min(1.,.52*reach);
        if(q.z>=0. || any(greaterThan(abs(uv-.5),vec2(.5))))break;
-       float gap=-q.z-depth(uv);
+       float gap=-q.z-distanceAt(textureLod(sceneDepth,uv,0.).r);
        if(gap>0. && gap<.42*reach+.29){
-          vec4 hit=texture2D(sceneColor,uv);
+          vec4 hit=textureLod(sceneColor,uv,1.);
           if(hit.a>.82){
             float strength=(.53-.36*abs(dot(ray,up)))*(1.-smoothstep(6.,62.,reach));
             float foam=(1.-smoothstep(.2,1.79,reach))*smoothstep(.36,.525,ripple);
@@ -67,50 +75,140 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
             break;
           }
        }
-       reach=reach*1.48+.083;
+       reach=reach*1.638+.09;
      }
      return col;
    }
-   // Weight short, directional strokes by local contrast so the brush
-   // follows the light side of a contour without blurring the other side.
-   vec4 paint(vec3 c,vec3 x,vec3 y,vec3 z){
-     vec3 avg=.25*(c+x+y+z);
-     vec3 variance=abs(.25*(c*c+x*x+y*y+z*z)-avg*avg);
-     float weight=1./(1.+284.*dot(variance,vec3(1.)));
-     return vec4(avg,1.)*weight;
+   float value(vec3 rgb){return dot(rgb,vec3(.27,.60,.13));}
+   vec3 sampleAt(vec2 uv){return textureLod(sceneColor,uv,0.).rgb;}
+
+   // Pull paint along the local contour. Reject strokes that would carry a
+   // neighboring roof's pigment across the ridge, even at equal brightness.
+   vec4 stroke(vec3 c,vec3 other){
+     vec3 difference=other-c;
+     float w=1./(1.+34.*dot(difference,difference));
+     return vec4(other,1.)*w;
    }
+
+   // The map's marks are already painted into the relief. Preserve the
+   // central texel and bring out shading at two scales. Limit the gain on
+   // abrupt changes so shorelines don't acquire a bright fringe.
+   vec3 landscape(vec3 c,float narrow,float broad){
+     vec3 soft=textureLod(sceneColor,coord,1.).rgb;
+     float key=value(c);
+     float detail=clamp(key-narrow,-.06,.06)*.48+clamp(narrow-broad,-.086,.086)*.28;
+     float edge=smoothstep(.04,.132,abs(key-narrow));
+     c=mix(c,soft,(coverage ? .21 : .50)*edge)+detail*(1.-edge);
+     c+=vec3(.009,.01,.021)*(1.-smoothstep(.03,.24,key));
+     return c;
+   }
+
    void main(){
-     vec2 pix=coord*size;
-     float fiber=hash(floor(vec2(pix.x+pix.y*.38,pix.y-pix.x*.38)/vec2(6.,2.)));
-     float grain=hash(pix);
-     float angle=-.67+.34*sin(pix.y*.032+pix.x*.027)+fiber*.56;
-     vec2 dir=vec2(cos(angle),sin(angle));
-     float width=clamp(size.y/840.,.82,1.56);
-     vec2 a=dir*(1.59+.42*grain)*width/size;
-     vec2 b=vec2(-dir.y,dir.x)*width*1.12/size;
-     vec2 p=coord+a*(fiber-.5)*.24+b*(grain-.5)*.33;
-     vec4 raw=texture2D(sceneColor,p);
+     ivec2 center=ivec2(gl_FragCoord.xy);
+     vec4 raw=texelFetch(sceneColor,center,0);
+     // These two scales supply both architectural glow and hill shading.
+     float nearLight=value(textureLod(sceneColor,coord,2.).rgb);
+     float illumination=value(textureLod(sceneColor,coord,4.).rgb);
+     vec3 terrain=vec3(0.);
+     if(aerial>0.){
+       terrain=landscape(raw.rgb,nearLight,illumination);
+       // The uniform blend has reached its endpoint. No depth, reflection
+       // or directional strokes remain visible at this scale.
+       if(aerial>=1.){
+         gl_FragColor=vec4(terrain,1.);
+         return;
+       }
+     }
+     float range=distanceAt(texelFetch(sceneDepth,center,0).r);
+     float close=1.-smoothstep(70.,194.,range);
+     float width=clamp(min(size.x,size.y)/850.,.78,1.52);
+     vec2 pixel=1./size;
+     vec2 xy=gl_FragCoord.xy/width;
+     // Stagger the ends of the bristles so neighboring dabs overlap.
+     vec2 h=mat2(.86,.51,-.51,.86)*xy;
+     h.x+=13.*hash(vec2(floor(h.y/2.5),12.));
+     float dab=hash(floor(h/vec2(8.,2.5)))-.5;
+     float tooth=hash(floor(h/vec2(3.,1.4)))-.5;
+     vec2 p=coord+pixel*width*(dab*.48+tooth*.18)*vec2(.58,.8);
      vec3 c=raw.rgb;
-     vec3 l=texture2D(sceneColor,p-a).rgb,r=texture2D(sceneColor,p+a).rgb;
-     vec3 t=texture2D(sceneColor,p+b).rgb,d=texture2D(sceneColor,p-b).rgb;
-     vec4 ink=paint(c,l,t,texture2D(sceneColor,p-a+b).rgb)
-             +paint(c,r,t,texture2D(sceneColor,p+a+b).rgb)
-             +paint(c,l,d,texture2D(sceneColor,p-a-b).rgb)
-             +paint(c,r,d,texture2D(sceneColor,p+a-b).rgb);
-     vec3 col=mix(c,ink.rgb/ink.a,.57);
-     if(raw.a<.722)col=reflection(col,raw.a);
-     float value=dot(col,vec3(.3,.55,.15));
-     col+=vec3(1.,.956,.831)*max(0.,value-.679)*.198;
-     col=(col-vec3(.34))*vec3(1.093,1.067,1.046)+vec3(.348,.335,.329);
-     col+=(grain-.5)*.019+(fiber-.5)*.023;
-     gl_FragColor=vec4(col,1.);
+     ivec2 lo=max(center-ivec2(1),ivec2(0)),hi=min(center+ivec2(1),ivec2(size)-1);
+     vec3 ne=texelFetch(sceneColor,hi,0).rgb,sw=texelFetch(sceneColor,lo,0).rgb;
+     vec3 nw=texelFetch(sceneColor,ivec2(lo.x,hi.y),0).rgb;
+     vec3 se=texelFetch(sceneColor,ivec2(hi.x,lo.y),0).rgb;
+     vec2 normal=.5*vec2(value(ne+se-sw-nw),value(ne+nw-sw-se));
+     float edge=smoothstep(.018,.19,length(normal));
+     vec2 tangent=vec2(-normal.y,normal.x);
+     // Keep the brush angle stable in flat areas. Along ridges, follow
+     // their slope and shorten the stroke to retain delicate highlights.
+     vec2 slant=vec2(.86,-.51+dab*.75);
+     if(dot(slant,tangent)<0.)tangent=-tangent;
+     vec2 axis=mix(slant,tangent*inversesqrt(dot(normal,normal)+.0001),edge);
+     vec2 stepUV=axis*pixel*mix(width*(2.23+dab),.82,edge);
+     vec3 left=sampleAt(p-stepUV),right=sampleAt(p+stepUV);
+     vec4 ink=stroke(c,left)+stroke(c,right);
+     vec3 col=(1.28*c+ink.rgb)/(1.28+ink.a);
+     // Resolve thin edge coverage along the luminance tangent.
+     if(!coverage){
+       float crest=abs(value(c-.25*(ne+sw+nw+se)));
+       float tip=smoothstep(.036,.16,crest);
+       col=mix(col,.5*(left+right),.59*edge+.18*tip);
+       col=mix(col,.25*(ne+sw+nw+se),.127*tip);
+     }
+     if(raw.a<.722 && range<328.){
+       col=reflection(col,raw.a,range);
+       vec3 tint=mix(vec3(.79,.88,.86),vec3(1.,.992,.94),smoothstep(.24,.81,value(col)));
+       col*=mix(tint,vec3(1.),smoothstep(130.,328.,range));
+     }
+
+     // The scene shaders already supply display-referred colors. Shape
+     // contrast with distance and cool the hazy middle planes together.
+     float key=value(col);
+     float sky=smoothstep(720.,1600.,range);
+     float haze=(1.-close)*(1.-sky)*district;
+     float shade=1.-smoothstep(.20,.62,key);
+     col=mix(vec3(key),col,1.-.125*close-.128*haze-.095*sky*district);
+     col=mix(col,vec3(.25,.414,.55),.16*haze);
+     float warm=smoothstep(-.165,.046,c.r-c.b);
+     col+=mix(vec3(-.002,.001,-.017),vec3(.053,.013,-.047),warm)*close*shade;
+     col+=vec3(.002,.003,-.008)*haze*shade;
+     // Model a narrow, warm glancing light falling across a dark silhouette.
+     float glint=max(0.,nearLight-key)*smoothstep(.40,.81,nearLight);
+     float glow=max(0.,illumination-key)*smoothstep(.38,.82,illumination);
+     col+=vec3(1.,.79,.57)*(.116*glint+.22*glow);
+     float relief=clamp(key-nearLight,-.123,.203);
+     col+=vec3(1.,.9,.85)*relief*(.06+.203*close+.15*dab);
+     col+=(key-.41)*(.14*close+.065*(1.-sky));
+     // Shade stays legible below the eaves. Keep the warm ivory lift on
+     // sunlit masonry and leave the cloud highlights at sky exposure.
+     col+=vec3(.045,.037,.002)*smoothstep(.414,.77,key)*(1.-sky);
+     col+=vec3(.014,.014,-.014)*(1.-sky)*shade;
+     float corners=dot(coord-.5,coord-.5);
+     col*=1.-.127*close*smoothstep(.13,.5,corners);
+     // Gentle shoulder on bright ivory, retaining blue in lit cloud banks.
+     vec3 over=max(vec3(0.),col-.79);
+     col-=over*over/(over+.49);
+     col+=vec3(.023,.024,.033)*(1.-smoothstep(.046,.278,key));
+     col+=(hash(gl_FragCoord.xy)-.5)*.006;
+     gl_FragColor=vec4(mix(col,terrain,aerial),1.);
    }`,
     }),
   )
   quad.frustumCulled = false
   return function render(scene: T.Scene, eye: T.Camera) {
     renderer.getDrawingBufferSize(size)
-    buffer.setSize(size.x, size.y)
+    // Reserve hardware edge samples for 1x displays at modest sizes. On
+    // dense displays resolve edges in the stroke pass to bound GPU memory.
+    if (buffer.width !== size.x || buffer.height !== size.y) {
+      buffer.samples =
+        !software && renderer.getPixelRatio() < 1.4 && size.x * size.y <= 2000000
+          ? Math.min(renderer.capabilities.maxSamples, 4)
+          : 0
+      buffer.setSize(size.x, size.y)
+      quad.material.uniforms.coverage.value = buffer.samples > 0
+    }
+    quad.material.uniforms.district.value = 1 - T.MathUtils.smoothstep(eye.position.y, 136, 420)
+    // Make the crossover independent of input, frame rate and canvas size.
+    quad.material.uniforms.aerial.value = T.MathUtils.smoothstep(eye.position.y, 900, 4900)
     renderer.setRenderTarget(buffer)
     renderer.render(scene, eye)
     projection.copy(eye.projectionMatrix)

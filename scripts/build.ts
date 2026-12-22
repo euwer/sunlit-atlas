@@ -17,6 +17,17 @@ for (const file of [
   'relief.glb',
   'detail.glb',
   'field.png',
+  ...(w.survey?.continent
+    ? [
+        'continent.glb',
+        'continent-detail.glb',
+        'continent-field.png',
+        'continent-pigment.webp',
+        'paint.webp',
+      ]
+    : []),
+  ...w.districts.flatMap((d) => (d.extensions || []).map((id) => id + '.glb')),
+  ...new Set((w.traffic || []).map((o) => o.model + '.glb')),
   ...w.districts.map((d) => d.id + '.glb'),
   ...w.districts.flatMap((d) => (d.approach ? [d.approach + '.glb'] : [])),
 ]) {
@@ -26,7 +37,7 @@ for (const file of ['landmarks.glb', 'groves.glb', 'pigment.webp', 'chapters.web
   if (existsSync(join(root, 'assets', file))) copy(join(root, 'assets', file), 'assets/' + file)
 put(
   'style.css',
-  ['style', 'chapters', 'rail', 'type']
+  ['style', 'chapters', 'rail', 'type', 'cover']
     .map((name) => readFileSync('src/' + name + '.css', 'utf8'))
     .join('\n')
     .replace(

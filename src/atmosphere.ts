@@ -50,10 +50,15 @@ function pigmentTile() {
   return tile
 }
 
+// Shared across the landscape, flumes, traffic and sky. Time is simulation time.
+export const tideClock = { value: 0 }
+export const artSheet: { value: T.Texture | null } = { value: null }
 const grain = { value: pigmentTile() }
-const sunlight = { value: new T.Vector3(-0.69, 0.85, -0.63) }
+const sunlight = { value: new T.Vector3(-0.87, 0.93, 0.36) }
 
 const pigment = `
+uniform float time;
+uniform sampler2D art;
 uniform sampler2D grain;
 float wash(vec2 uv) {return texture2D(grain,uv/256.).r;}
 float brush(vec2 p){
@@ -73,7 +78,7 @@ float birdseye() {
 }
 vec3 skyColor(vec3 ray) {
  float slope=max(0.,ray.y);
- float glow=pow(max(0.,dot(ray,normalize(vec3(sunlight.x*.44,.06,sunlight.z)))),8.);
+ float glow=pow(max(0.,dot(ray,normalize(vec3(-.35,.06,-.79)))),8.);
  vec3 sky=mix(vec3(.78,.917,.982),vec3(.19,.45,.75),smoothstep(.0,.147,slope));
  vec2 p=ray.xz/(slope+.06);
  float veil=brush(p*1.1);
@@ -85,7 +90,14 @@ vec3 skyColor(vec3 ray) {
  float cloud=smoothstep(.52,.87,brush(p*2.35+veil*.93)+.19*brush(p*6.4))*smoothstep(.002,.1,slope);
  sky=mix(sky,vec3(1.,.945,.799),cloud*.56);
  sky+=vec3(.215,.12,.033)*glow+(veil-.48)*.105;
- return mix(vec3(.61,.812,.924),sky,smoothstep(-.044,.009,ray.y));
+ if(textureSize(art,0).x>1){
+   float bearing=atan(ray.x,-ray.z)+.16+sin(.009*time)*.013;
+   vec2 sk=vec2(1.-abs(fract(.25+bearing/3.14159265)*2.-1.),.512+clamp(ray.y*1.1+.018,0.,.479));
+   vec3 stroke=textureLod(art,sk,0.).rgb;
+   sky=mix(sky,stroke*vec3(.99,.987,.94),.87*smoothstep(-.017,.063,ray.y));
+   sky+=vec3(.15,.102,.056)*glow*.52;
+ }
+ return mix(vec3(.655,.821,.893),sky,smoothstep(-.044,.009,ray.y));
 }
 `
 
@@ -109,11 +121,11 @@ vec3 air(vec3 color,vec3 q,float veil) {
  vec3 ray=normalize(line);
  float overhead=birdseye();
  float altitude=max(0.,cameraPosition.y-60.);
- float bank=smoothstep(76.+.28*altitude,222.+1.21*altitude,length(line.xz)+14.*(veil-.5));
+ float bank=smoothstep(85.+.31*altitude,267.+1.29*altitude,length(line.xz)+14.*(veil-.5));
  float dust=pow(max(0.,dot(ray,normalize(vec3(sunlight.x,.06,sunlight.z)))),8.);
  float horizon=(1.-smoothstep(.07,.61,abs(ray.y)))*smoothstep(205.,760.,length(line.xz));
  float mist=.605*bank+.28*horizon+.04*exp(-max(0.,q.y)*.105)+.041*dust;
- float weight=.016+mist*(1.-.761*overhead)*(1.-.28*smoothstep(124.,365.,cameraPosition.y));
+ float weight=.024+mist*(1.-.761*overhead)*(1.-.28*smoothstep(124.,365.,cameraPosition.y));
  vec3 haze=mix(vec3(.402,.624,.724),vec3(.985,.842,.61),dust*.62);
  return mix(color,haze,weight);
 }
@@ -141,9 +153,26 @@ void main(){
  float value=dot(tint,vec3(.29,.57,.14));
  tint=mix(vec3(value),tint,.94);
  tint+=rust*vec3(.041,.02,-.01)+tile*vec3(-.041,.051,.056);
+ // Directional facade and roof projections. Sample only the inside of a
+ // swatch even at texture boundaries and use the unwrapped gradients.
+ if(textureSize(art,0).x>1){
+    float slope=1.-abs(N.y);
+    float roof=step(.16,N.y)*step(.75,slope+.5)*step(tint.r,tint.b+.04);
+    vec2 grid=vec2(abs(N.x)>abs(N.z)?world.z:world.x,world.y);
+    if(abs(N.y)>.82)grid=world.xz;
+    float section=gold>.35?2.:roof>.35?1.:0.;
+    vec2 u=grid*mix(vec2(.121,.126),vec2(.172,.168),roof);
+    vec2 st=(fract(u)*.943+.028)*vec2(.25,.5)+vec2(section*.25,0.);
+    vec3 surfaceColor=textureGrad(art,st,dFdx(u)*vec2(.25,.5),dFdy(u)*vec2(.25,.5)).rgb;
+    float chip=textureLod(art,vec2(.753,.005)+fract(surface*.031)*vec2(.244,.481),.0).r-.47;
+    float dry=dot(surfaceColor,vec3(.3,.55,.15))-mix(mix(.78,.28,roof),.48,gold);
+    tint*=1.+(.68*dry+.22*chip)*(1.-smoothstep(110.,500.,distance(cameraPosition,world)));
+    tint=mix(tint,surfaceColor,.21*gold+.08*roof);
+    if(gold<.3&&roof<.3&&tint.r>.49&&tint.g>.39)tint=mix(tint,vec3(.855,.838,.727),.26);
+ }
  // Cool shadow light from below, warm bounced light above street level.
- vec3 bounce=mix(vec3(.386,.48,.635),vec3(.51,.566,.66),high)*(.945+.24*N.y);
- vec3 sun=vec3(1.04,.89,.68)*pow(key,.69)*visibility;
+ vec3 bounce=mix(vec3(.339,.404,.524),vec3(.483,.541,.645),high)*(.945+.24*N.y);
+ vec3 sun=vec3(1.14,1.00,.78)*pow(key,.69)*visibility;
  vec3 color=tint*(bounce+sun)*(.93+patina);
  color+=vec3(.031,.029,.063)*(1.-key);
  // On a steep view keep the sunny roof planes warm without clipping them.
@@ -159,7 +188,7 @@ void main(){
  color=mix(color,vec3(.29,.375,.414),birdseye()*.18);
  // The aerated streams have the soft highlight of a wet dielectric.
  #ifdef AERATED
-   float thread=brush(vec2(world.x*10.,world.y*.31+world.z*.23));
+   float thread=brush(vec2(world.x*10.,world.y*.31+world.z*.23+time*2.7));
    color=tint*vec3(.759,.79,.814)+vec3(.014,.028,.052);
    color+=vec3(.89,.962,.95)*(smoothstep(.527,.76,thread)*.265+patina*.62);
  #endif
@@ -170,6 +199,8 @@ const water =
   light +
   `
 uniform float height, divide, lockWidth,meters;
+uniform sampler2D deepField;
+uniform vec3 chart;
 uniform sampler2D field;
 #if SPRING_COUNT > 0
 uniform vec4 springs[SPRING_COUNT];
@@ -188,7 +219,7 @@ float spray(vec3 q){
 
 vec3 offshore(vec2 p,float lightness){
  vec2 gust=vec2(brush(p*.0087),brush(p*.0119+12.));
- float cloud=brush(p*.016+gust*1.72);
+ float cloud=brush(p*.016+gust*1.72+vec2(time*.018,time*.003));
  float roll=brush(p*.057+gust*3.25);
  float tide=brush(p*.117+gust*5.18);
  vec3 sea=mix(vec3(.067,.103,.155),vec3(.174,.281,.335),cloud);
@@ -207,9 +238,23 @@ void main(){
  vec2 p=world.xz+ray.xz*shift;
  float d=distance(world,cameraPosition)+shift;
  float overhead=birdseye();
- float h=brush(world.xz*.105);
- float chop=brush(world.xz*vec2(1.61,8.6)+h*2.7);
- float wave=brush(world.xz*vec2(.41,2.1)+h*1.7);
+ float farScale=smoothstep(1240.,6200.,cameraPosition.y);
+ if(farScale>=1.){
+    vec2 q=p/chart.z+chart.xy;
+    vec2 uv=vec2(.5,.5)+q/vec2(200.,-110.);
+    float shore=texture2D(deepField,uv).r;
+    shore=mix(shore,1.,smoothstep(.50,.54,max(abs(uv.x-.5),abs(uv.y-.5))));
+    float broad=brush(q*.068+vec2(time*.013,0.));
+    vec3 blue=offshore(q*3.1+vec2(time*.022,0.),.85);
+    blue=mix(blue*.58,vec3(.21,.32,.366),exp(-shore*shore*2.)*(.46+.47*broad));
+    blue+=vec3(.07,.12,.128)*exp(-17.*shore*shore)*broad;
+    float vapor=smoothstep(.52,.85,brush(q*.105+1.66*broad));
+    gl_FragColor=vec4(blue+vapor*.11,1.);return;
+ }
+ vec2 current=vec2(.14*time,.65*time);
+ float h=brush((world.xz-current)*.105);
+ float chop=brush((world.xz-current*.37)*vec2(1.61,8.6)+h*2.7);
+ float wave=brush((world.xz-current*.69)*vec2(.41,2.1)+h*1.7+sin(time*.88+world.x*.54)*.28);
  float surf=spray(world);
  float lightness=getShadowMask();
  float upper=mix(smoothstep(height-.6,height,world.y),
@@ -225,12 +270,12 @@ void main(){
  // reflections legible at long range by growing the facets with distance.
  vec2 local=vec2(world.x,world.z+divide);
  float stretch=1./(1.+.006*max(0.,-local.y));
- vec2 ripples=local*vec2(1.36,mix(7.6,2.4,smoothstep(height-.6,height,world.y)))*stretch;
- float flash=wash(ripples+h)+.31*(chop-.5)+.28*(wave-.5);
+ vec2 ripples=(local-current*.44)*vec2(1.36,mix(7.6,2.4,smoothstep(height-.6,height,world.y)))*stretch;
+ float flash=wash(ripples+h+sin(time*.92+p.x*.2)*.24)+.31*(chop-.5)+.28*(wave-.5);
  flash+=.82*upper*(wash(ripples*vec2(.79,.43)+12.)-.5);
  float glitter=smoothstep(.72+.074*upper,.815+.11*upper,flash);
  glitter*=1.-.62*smoothstep(88.,260.,cameraPosition.y);
- float lane=pow(max(0.,dot(ray.xz/max(length(ray.xz),.001),normalize(vec2(sunlight.x*.30,sunlight.z)))),12.);
+ float lane=pow(max(0.,dot(ray.xz/max(length(ray.xz),.001),normalize(vec2(-.24,-.76)))),12.);
  float back=smoothstep(65.,234.,d);
  vec3 ivory=vec3(1.,.945,.794);
  col=mix(col,vec3(.398,.676,.841),back*upper*.875);
@@ -240,10 +285,21 @@ void main(){
  // The same surface recedes into a cool offshore wash from above. Only
  // shallow rays approach the horizon, regardless of the camera's altitude.
  if(overhead>0.){
-   vec2 atlasUV=vec2(.5,.5)+world.xz/vec2(200.,-110.)/meters;
-   float depth=texture2D(field,atlasUV).r;
+   vec2 atlasUV=vec2(.5,.5)+p/vec2(200.,-110.)/meters;
+   vec2 edge=abs(atlasUV-.5);
+   float depth=mix(texture2D(field,atlasUV).r,1.,smoothstep(.42,.50,max(edge.x,edge.y)));
    float shoal=exp(-19.*depth*depth)*(.79+.35*h);
    col=mix(col,offshore(p,lightness)+shoal*vec3(.079,.142,.159),overhead);
+ }
+ if(farScale>0.) {
+   vec2 q=p/chart.z+chart.xy;
+   vec2 uv=vec2(.5)+q/vec2(200.,-110.);
+   float shore=texture2D(deepField,uv).r;
+   shore=mix(shore,1.,smoothstep(.50,.54,max(abs(uv.x-.5),abs(uv.y-.5))));
+   float broad=brush(q*.068+vec2(time*.013,0.));
+   vec3 blue=mix(offshore(q*3.1+vec2(time*.022,0.),.85)*.58,vec3(.21,.32,.366),exp(-shore*shore*2.)*(.46+.47*broad));
+   blue+=vec3(.07,.12,.128)*exp(-17.*shore*shore)*broad;
+   col=mix(col,blue+smoothstep(.52,.85,brush(q*.105+1.66*broad))*.11,farScale);
  }
  float fog=(1.-smoothstep(.058,.49,-ray.y))*smoothstep(258.,652.+cameraPosition.y,d);
  col=mix(col,skyColor(ray),fog);
@@ -259,8 +315,8 @@ uniform float seed;
 void main(){
  vec2 uv=coord*2.-1.;
  float fade=max(0.,1.-dot(uv,uv));
- float wash1=brush(uv*vec2(2.4,3.8)+seed);
- float curls=brush(uv*vec2(5.,6.)+wash1*2.6);
+ float wash1=brush(uv*vec2(2.4,3.8)+seed-vec2(time*.18,time*.39));
+ float curls=brush(uv*vec2(5.,6.)+wash1*2.6-time*.28);
  float cloud=.61*wash1+.39*curls;
  vec3 mist=mix(vec3(.45,.664,.745),vec3(.91,.957,.879),smoothstep(.235,.724,cloud));
  gl_FragColor=vec4(mist,fade*(.085+.54*smoothstep(.331,.686,cloud)));
@@ -268,7 +324,13 @@ void main(){
 
 function surface(fragmentShader: string, vertexColors = false) {
   return new T.ShaderMaterial({
-    uniforms: { ...T.UniformsUtils.clone(T.UniformsLib.lights), grain, sunlight },
+    uniforms: {
+      ...T.UniformsUtils.clone(T.UniformsLib.lights),
+      grain,
+      sunlight,
+      time: tideClock,
+      art: artSheet,
+    },
     vertexColors,
     vertexShader: vertex,
     fragmentShader,
@@ -292,12 +354,20 @@ export function paintArchitecture(model: T.Group) {
   })
 }
 
-export function createBasin(settings: Basin, field: T.Texture, meters: number) {
+export function createBasin(
+  settings: Basin,
+  field: T.Texture,
+  meters: number,
+  deepField: T.Texture = field,
+  chart = new T.Vector3(0, 0, meters),
+) {
   const group = new T.Group()
   const springs = settings.spray.map(([x, y, r]) => new T.Vector4(x, 0, -y, r))
   const pool = surface(water)
   pool.defines.SPRING_COUNT = springs.length
   pool.uniforms.springs = { value: springs }
+  pool.uniforms.deepField = { value: deepField }
+  pool.uniforms.chart = { value: chart }
   pool.uniforms.field = { value: field }
   pool.uniforms.meters = { value: meters }
   pool.uniforms.height = { value: settings.level }
@@ -306,8 +376,20 @@ export function createBasin(settings: Basin, field: T.Texture, meters: number) {
     value: Math.max(12, ...springs.map((p) => Math.abs(p.x) + p.w)) * 1.28,
   }
   pool.side = T.FrontSide
-  const span = 8192
-  const surfaceGeometry = new T.PlaneGeometry(span * 2, span)
+  const span = 200000
+  // Concentrate vertices near the lock and both basin origins. Projecting
+  // a single 400 km triangle against a 2 cm wake loses depth precision.
+  const surfaceGeometry = new T.PlaneGeometry(span * 2, span, 32, 32)
+  const pos = surfaceGeometry.attributes.position
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) / span,
+      y = pos.getY(i) / span
+    pos.setXY(
+      i,
+      span * (x - Math.sin(Math.PI * x) / Math.PI),
+      span * (y - Math.sin(4 * Math.PI * y) / (4 * Math.PI)),
+    )
+  }
   for (const high of [false, true]) {
     const plane = new T.Mesh(surfaceGeometry, pool)
     // Underlap the low plane to close the gap outside the retaining wall
@@ -327,7 +409,7 @@ export function createBasin(settings: Basin, field: T.Texture, meters: number) {
     new T.ShaderMaterial({
       side: T.BackSide,
       depthWrite: false,
-      uniforms: { grain, sunlight },
+      uniforms: { grain, sunlight, time: tideClock, art: artSheet },
       vertexShader: `varying vec3 direction;
         void main(){
           direction=position;
@@ -349,7 +431,7 @@ export function createBasin(settings: Basin, field: T.Texture, meters: number) {
       const mist = new T.Mesh(
         new T.PlaneGeometry(2.8 * p.w + 5 + j * 3, 11 + j * 1.8),
         new T.ShaderMaterial({
-          uniforms: { grain, seed: { value: i * 11 + j * 3.1 } },
+          uniforms: { grain, time: tideClock, seed: { value: i * 11 + j * 3.1 } },
           transparent: true,
           depthWrite: false,
           side: T.DoubleSide,

@@ -29,6 +29,10 @@ One district supplies the shared `canal`. The two pools meet along `divide` in g
 
 A survey loads the shared architecture once, keeps it resident and moves one perspective camera through the region. Use the wheel or pinch on a map marker, then continue zooming. The camera pitches as it descends. Pull back to see the region. At close range, drag to orbit and use the selector for points of interest. For input and continuity checks, serve the survey and run `npm run test:zoom`. The test exercises zoom, layer retention, touch and a failed mesh request. Its timing samples measure input to camera update, not completed GPU frames.
 
+For a wider chart, set `survey.continent` with its own `meters` and an `origin` pair in chart units. The local terrain is centered there. District anchors, labels and places use chart coordinates. Multiply each anchor's offset from the origin by the continental metres per unit to find its position in the local scene. Include `continent.glb`, `continent-detail.glb`, `continent-field.png`, `continent-pigment.webp` and `paint.webp` in the asset directory. The sky occupies the upper half of the paint texture. Stone, roof, metal and grain tiles fill the lower half. Each district may add an `extensions` list of extra model IDs at its anchor. A stop may set `camera` to [distance in metres, downward tilt in radians, bearing in radians].
+
+Use a `traffic` array for vessels. Each entry supplies a shared `model` ID, a global `center` in metres including the water level, turn `radius`, `straight` length, `speed` in metres per second, `count`, hull `length`, uniform `scale` and `phase` in laps. Orient bows along local north. The path consists of two straights parallel to north and two semicircles. Zero speed moors the vessel. For an airship, set `flight` to true and use `angle` for its bearing. Motion pauses on hidden tabs and follows the operating system's reduced motion preference.
+
 An optional `illustrations` array maps place IDs to equally sized 2:1 panels stacked vertically in `assets/chapters.webp`. Other entries inherit their parent's panel. In a label, `crest` accepts a single SVG path in a centered 40-unit square. Use rights-cleared original artwork only.
 
 After building, `npm run offline` bundles the models, text, interface, fonts and attribution into a single HTML file beside the generated site. Keep review files private when the content requires it. On a browser that restricts local HTML, use the loopback server instead.
@@ -44,6 +48,7 @@ The runtime loads `relief.glb` first. Larger displays request `detail.glb` on zo
 | Each detail layer | 190,000 | 5 MiB |
 | Standalone district | under 75,000 | under 3 MiB |
 | Integrated survey district | 130,000 | 4 MiB |
+| Survey extension | 95,000 | 3 MiB |
 | Survey approach | 50,000 | 2 MiB |
 
 `npm run check` checks types, tests, references, terrain data, transformed bounds and decoded GLBs. After building, `node scripts/check.ts --site` verifies local page links, modules, static assets and the public sitemap. Check external evidence separately. The repository has no registration or deployment step.

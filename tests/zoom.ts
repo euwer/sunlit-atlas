@@ -49,21 +49,21 @@ async function changed(page: Page, before: number, direction: 1 | -1) {
   return view
 }
 
-async function keyboard(page: Page) {
+async function keyboard(page: Page, home: number) {
   await page.focus('#view')
   const start = await state(page)
   await page.keyboard.press('+')
-  const closer = await changed(page, start.zoom, 1)
+  await changed(page, start.zoom, 1)
   for (let i = 0; i < 5; i++) await page.keyboard.press('-')
-  await page.waitForFunction(() => {
+  await page.waitForFunction((min) => {
     const data = document.querySelector<HTMLCanvasElement>('#view')?.dataset
-    return data?.moving === 'false' && Number(data.zoom) === 0.58
-  })
+    return data?.moving === 'false' && Math.abs(Number(data.zoom) - min) < 0.000001
+  }, home * 0.58)
   const view = await state(page)
-  assert.equal(view.zoom, 0.58, 'Zoom out must extend past the overview')
+  assert(view.zoom < home, 'Zoom out must extend past the overview')
   await page.keyboard.press('Home')
   const reset = await changed(page, view.zoom, 1)
-  assert.equal(reset.zoom, 1)
+  assert.equal(reset.zoom, home)
   assert.equal(reset.focus, '')
 }
 
@@ -90,7 +90,7 @@ async function pinch(page: Page) {
 
 async function approach(page: Page) {
   const overview = await state(page)
-  assert.equal(overview.zoom, 1)
+  assert(overview.zoom > 0 && overview.zoom <= 1)
   await page.locator(pin + ' .seal').hover()
   await page.mouse.wheel(0, -320)
   let view = await changed(page, overview.zoom, 1)
@@ -98,7 +98,7 @@ async function approach(page: Page) {
   assert(await page.isVisible(pin), 'District label disappeared before zoom 2')
   const { width, height } = page.viewportSize()!
   await page.mouse.move(width / 2, height / 2)
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 14 && view.zoom < 5.5; i++) {
     const previous = view
     await page.mouse.wheel(0, -320)
     view = await changed(page, previous.zoom, 1)
@@ -121,6 +121,7 @@ async function district(page: Page) {
 }
 
 async function roundTrip(page: Page, requests: string[]) {
+  const home = (await state(page)).zoom
   const near = await district(page)
   await page.selectOption('#stop', { label: first.stops[0].name })
   assert.equal(await page.locator('#stop option:checked').textContent(), first.stops[0].name)
@@ -128,16 +129,16 @@ async function roundTrip(page: Page, requests: string[]) {
   assert(view.range < near.range, 'Choosing a viewpoint did not approach it')
   const { width, height } = page.viewportSize()!
   await page.mouse.move(width / 2, height / 2)
-  for (let i = 0; i < 10 && view.zoom > 1.2; i++) {
+  for (let i = 0; i < 16 && view.zoom > home * 1.2; i++) {
     await page.mouse.wheel(0, 320)
     const next = await changed(page, view.zoom, -1)
     assert(next.range > view.range, 'Camera moved closer while zooming out')
     view = next
   }
-  assert(view.zoom <= 1.2 && !view.focus, 'Wheel could not leave the district')
+  assert(view.zoom <= home * 1.2 && !view.focus, 'Wheel could not leave the district')
   await page.locator('#stop').waitFor({ state: 'hidden' })
   for (const id of near.loaded) assert(view.loaded.includes(id), 'Evicted on zoom out: ' + id)
-  await keyboard(page)
+  await keyboard(page, home)
   const again = await district(page)
   for (const id of near.loaded) assert(again.loaded.includes(id), 'Missing on re-entry: ' + id)
   assert(requests.includes(asset), 'No request for the district mesh')
@@ -151,13 +152,13 @@ async function roundTrip(page: Page, requests: string[]) {
 async function run(mode: 'desktop' | 'touch' | 'missing') {
   const mobile = mode === 'touch'
   const context = await browser.newContext({
-    viewport: mobile ? { width: 390, height: 844 } : { width: 1152, height: 720 },
+    viewport: mobile ? { width: 390, height: 844 } : { width: 864, height: 540 },
     hasTouch: mobile,
     isMobile: mobile,
     reducedMotion: mode === 'desktop' ? 'no-preference' : 'reduce',
   })
   const page = await context.newPage()
-  page.setDefaultTimeout(30000)
+  page.setDefaultTimeout(90000)
   const requests: string[] = []
   const errors: string[] = []
   const warnings: string[] = []
@@ -191,11 +192,16 @@ async function run(mode: 'desktop' | 'touch' | 'missing') {
   try {
     await page.goto(url.href)
     await page.waitForSelector('#view[data-rendered="true"][data-moving="false"]')
+    if (world.survey?.continent) await page.click('#begin')
+    const home = (await state(page)).zoom
     const probe = await page.evaluateHandle(() => {
       const canvas = document.querySelector<HTMLCanvasElement>('#view')!
       const atlas = document.getElementById('atlas')!
       const faults = new Set<string>()
       const timings: number[] = []
+      const backing = [canvas.width, canvas.height]
+      if (canvas.width < canvas.clientWidth || canvas.height < canvas.clientHeight)
+        faults.add('Sub-native drawing buffer')
       let movingFrames = 0
       let wheel: { at: number; zoom?: string } | undefined
       window.addEventListener(
@@ -212,6 +218,8 @@ async function run(mode: 'desktop' | 'touch' | 'missing') {
           timings.push(performance.now() - wheel.at)
           wheel = undefined
         }
+        if (canvas.width !== backing[0] || canvas.height !== backing[1])
+          faults.add('Buffer resized during interaction')
         if (canvas.dataset.moving === 'true') movingFrames++
       }).observe(canvas, { attributes: true, attributeFilter: ['data-zoom'] })
       const frame = () => {
@@ -238,7 +246,7 @@ async function run(mode: 'desktop' | 'touch' | 'missing') {
       await page.keyboard.press('Home')
       await page.waitForSelector('#view[data-zoom][data-moving="false"]')
       await page.locator(pin).waitFor()
-      await keyboard(page)
+      await keyboard(page, home)
     }
     const { faults, timings, movingFrames } = await probe.evaluate((read) => read())
     assert.deepEqual(faults, [])

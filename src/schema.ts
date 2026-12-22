@@ -29,7 +29,13 @@ export const book = z
     credits: z.array(label).min(1),
     source: link,
     center: point,
-    survey: z.strictObject({ meters: z.number().positive(), range: z.number().positive() }).optional(),
+    survey: z
+      .strictObject({
+        meters: z.number().positive(),
+        range: z.number().positive(),
+        continent: z.strictObject({ meters: z.number().positive(), origin: point }).optional(),
+      })
+      .optional(),
     width: z.number().positive(),
     height: z.number().positive(),
     labels: z.array(
@@ -48,12 +54,30 @@ export const book = z
     highlights: z.array(id).optional(),
     illustrations: z.array(id).max(12).optional(),
     seas: z.array(z.strictObject({ name: label, point, angle: z.number() })),
+    traffic: z
+      .array(
+        z.strictObject({
+          model: id,
+          center: z.tuple([z.number(), z.number(), z.number()]),
+          radius: z.number().positive(),
+          straight: z.number().nonnegative(),
+          speed: z.number().nonnegative(),
+          count: z.number().int().min(1).max(40),
+          length: z.number().positive(),
+          scale: z.number().positive(),
+          phase: z.number(),
+          flight: z.boolean().optional(),
+          angle: z.number().optional(),
+        }),
+      )
+      .optional(),
     districts: z.array(
       z.strictObject({
         id,
         description: label,
         base: z.number().optional(),
         approach: id.optional(),
+        extensions: z.array(id).optional(),
         width: z.number().positive(),
         height: z.number().positive(),
         target: z.number(),
@@ -68,7 +92,13 @@ export const book = z
           .strictObject({ level: z.number(), color: z.string().regex(/^#[0-9a-f]{6}$/i) })
           .optional(),
         stops: z.array(
-          z.strictObject({ name: label, point: z.tuple([z.number(), z.number(), z.number()]) }),
+          z.strictObject({
+            name: label,
+            point: z.tuple([z.number(), z.number(), z.number()]),
+            camera: z
+              .tuple([z.number().positive(), z.number().min(0.02).max(1.55), z.number()])
+              .optional(),
+          }),
         ),
       }),
     ),

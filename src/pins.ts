@@ -52,31 +52,37 @@ export function makePins(layer: HTMLElement, w: World) {
     layer.classList.toggle('regional', zoom > (mobile ? 3 : 1.75))
     const panel = document.getElementById('panel')!
     const sheet = panel.hidden ? null : panel.getBoundingClientRect()
+    layer.classList.toggle('local', !!w.survey?.continent && zoom > 0.36)
     const selected = pins.find((pin) => pin.p.id === chosen)
     for (const pin of selected ? [selected, ...pins.filter((pin) => pin !== selected)] : pins) {
       const { a, p, x, y, m } = pin
       const active = p.id === chosen
-      const show = w.survey
-        ? zoom < 2.55 &&
-          (group === 'region' ||
-            (group === 'city' && p.kind === 'region') ||
-            (group === 'landmark' && p.kind !== 'region'))
-        : active ||
-          (group === 'region'
-            ? m
-              ? zoom < (mobile ? 3 : 1.75)
-              : zoom > (mobile ? 3 : 1.75)
-            : group === 'city'
-              ? ['city', 'district'].includes(p.kind)
-              : group === 'landmark'
-                ? p.kind === 'landmark' || sites.has(p.id)
-                : false)
-      const [left, top] = project(x, y, 0.5)
+      const atlas = !!w.survey?.continent
+      const far = zoom < 0.058
+      const city = zoom > 0.36
+      const show = atlas
+        ? zoom < 2.58 && (city ? sites.has(p.id) : far ? !!m : sites.has(p.id) || !m || active)
+        : w.survey
+          ? zoom < 2.55 &&
+            (group === 'region' ||
+              (group === 'city' && p.kind === 'region') ||
+              (group === 'landmark' && p.kind !== 'region'))
+          : active ||
+            (group === 'region'
+              ? m
+                ? zoom < (mobile ? 3 : 1.75)
+                : zoom > (mobile ? 3 : 1.75)
+              : group === 'city'
+                ? ['city', 'district'].includes(p.kind)
+                : group === 'landmark'
+                  ? p.kind === 'landmark' || sites.has(p.id)
+                  : false)
+      const [left, top] = atlas && !far ? project(...p.point!, 0.5) : project(x, y, 0.5)
       const tx = Math.round(left)
       const feature = featured.has(p.id)
       let ty = Math.round(top) + (feature ? Math.min(87, zoom * 13) : active && zoom > 3.1 ? 54 : 0)
-      const regional = zoom > (w.survey ? 2.45 : mobile ? 3 : 1.75)
-      if (active && regional && m) {
+      const regional = atlas ? !far : zoom > (w.survey ? 2.45 : mobile ? 3 : 1.75)
+      if (active && regional && m && !atlas) {
         a.hidden = true
         continue
       }
@@ -99,7 +105,7 @@ export function makePins(layer: HTMLElement, w: World) {
         a.hidden = true
         continue
       }
-      if (m && pin.m?.offset?.[1]) {
+      if ((!atlas || far) && m && pin.m?.offset?.[1]) {
         const center = project(x, p.point![1], 0.5)[1]
         const offset = pin.m.offset[1]
         const padding = mobile ? 15 : 19

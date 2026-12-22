@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 export function fonts(output: string): void {
   for (const [family, file, target] of [
-    ['@fontsource/gfs-neohellenic', 'gfs-neohellenic-latin-700-normal', 'display'],
+    ['@fontsource-variable/cinzel', 'cinzel-latin-wght-normal', 'display'],
     ['@fontsource-variable/commissioner', 'commissioner-latin-wght-normal', 'text'],
   ]) {
     const dir = join('node_modules', family)

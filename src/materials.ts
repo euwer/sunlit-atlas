@@ -66,12 +66,17 @@ export function paintLand(
   field: T.Texture,
   pigmentMap: T.Texture | null,
   meters = 1,
+  origin?: [number, number],
+  inset?: number,
 ) {
   const material = new T.ShaderMaterial({
     lights: true,
+    defines: origin ? { REGIONAL: 1 } : {},
     uniforms: {
       ...T.UniformsUtils.clone(T.UniformsLib.lights),
+      extent: { value: new T.Vector2((inset || 0) * 100, (inset || 0) * 55) },
       meters: { value: meters },
+      offset: { value: new T.Vector2(...(origin || [0, 0])) },
       pigmentMap: { value: pigmentMap },
       field: { value: field },
     },
@@ -81,10 +86,19 @@ export function paintLand(
    #include <common>
    #include <shadowmap_pars_vertex>
    uniform float meters;
+   uniform vec2 offset,extent;
    varying vec3 world,base,norm;
    void main(){
      vec4 v=modelMatrix*vec4(position,1.);
-     world=v.xyz/meters; base=color.rgb;
+     #ifdef REGIONAL
+     // Lower distant terrain around a low viewpoint. Keep the horizon clear
+     // even where relief has been vertically exaggerated at atlas scale.
+     float curvature = 1.-smoothstep(185.,1050.,cameraPosition.y);
+     float reach = max(0.,distance(v.xz,cameraPosition.xz)-460.);
+     vec2 over=abs(v.xz)-extent;
+     v.y -= reach*reach*.00095*curvature*smoothstep(0.,260.,max(over.x,over.y));
+     #endif
+     world=v.xyz/meters+vec3(offset.x,0.,-offset.y); base=color.rgb;
      vec3 transformedNormal=normalMatrix*normal;
      norm=transformDirectionByInverseViewMatrix(transformedNormal,viewMatrix);
      vec4 worldPosition=v;
@@ -97,11 +111,51 @@ export function paintLand(
    #include <common>
    #include <shadowmap_pars_fragment>
    uniform float meters;
+   uniform vec2 offset,extent;
    uniform bool receiveShadow;
    #include <shadowmask_pars_fragment>
    varying vec3 base,norm;
 // The nonuniform grid gives the center of the sculpt the finest brush width.
 // R = exposed rock and stream bed, G = etched relief, B = canopy density.
+#ifdef REGIONAL
+// Place after shared. A null sampler falls back to mesh color with gentle light.
+uniform sampler2D pigmentMap;
+vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow) {
+  vec3 dye = pow(max(baseLinear,vec3(.0001)),vec3(.4545));
+  vec3 stroke = texture2D(pigmentMap,atlasUV()).rgb;
+  float sun = dot(normalWorld,normalize(vec3(-.84,.93,-.7)));
+  if(textureSize(pigmentMap,0).x<2) return dye*(.79+.26*sun)*(.5+.5*shadow);
+  float relief = (stroke.g-.51)*2.09;
+  float stone = smoothstep(.40,.96,stroke.r);
+  float wet = 1.-smoothstep(.078,.315,stroke.r);
+  float sand = 1.-smoothstep(.07,.478,stroke.b);
+  float cold = smoothstep(.505,.85,stroke.b);
+  float frost = smoothstep(.74,.988,stroke.b);
+  float wash = fbm(.15*world.xz)-.464;
+  // Broad washes bind the vertex colors. Strength varies gently with biome.
+  float forest = smoothstep(.06,.17,dye.g-dye.r);
+  vec3 grass = mix(vec3(.542,.533,.278),vec3(.287,.417,.218),forest);
+  grass = mix(grass,vec3(.759,.574,.392),sand);
+  grass = mix(grass,vec3(.354,.535,.531),cold);
+  vec3 ground = mix(grass,dye,.47-.19*sand);
+  vec3 rock = mix(vec3(.478,.408,.342),vec3(.656,.462,.307),sand);
+  rock = mix(rock,vec3(.356,.417,.471),cold);
+  ground = mix(ground,mix(rock,dye,.27),stone*.93);
+  ground = mix(ground,vec3(.62,.672,.699),frost*.84);
+  // West-facing ledges catch ochre light, with dim sky in the cuts.
+  float light = .978 + (.33-.12*frost)*relief + (.079+.045*stone)*(sun-.64) + .135*wash;
+  light *= (.884+.116*fieldData.g)*(.49+.51*shadow);
+  vec3 tint = mix(vec3(.062,.04,.019),vec3(.045,.047,.049),frost);
+  vec3 col = ground*light + tint*max(relief,0.);
+  col += vec3(.015,.033,.049)*max(-relief,0.);
+  // On the steep faces exposed seams carry a broken, narrow highlight.
+  col += vec3(.051,.047,.036)*stone*smoothstep(.35,.91,relief+.12*wash);
+  vec3 river = mix(vec3(.161,.246,.278),vec3(.26,.401,.469),cold);
+  river += vec3(.018,.035,.01)*sand;
+  return mix(col,river*(.91+.14*sun+.13*wash)*(.68+.32*shadow),wet*.90);
+}
+
+#else
 uniform sampler2D pigmentMap;
 vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow) {
   vec3 dye = pow(max(baseLinear,vec3(.0001)),vec3(.4545));
@@ -133,6 +187,8 @@ vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow
 }
 
 
+
+#endif
    void main(){
     vec3 n=normalize(norm);
     vec3 data=texture2D(field,atlasUV()).rgb;
@@ -143,6 +199,26 @@ vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow
     color=mix(color,vec3(.56,.64,.71),veil*.22);
     float haze=smoothstep(105.,446.,distance(cameraPosition,world*meters))*(1.-smoothstep(230.,620.,cameraPosition.y));
     color=mix(color,vec3(.674,.80,.85),.95*haze);
+    #ifdef REGIONAL
+      float aerial=1.-smoothstep(600.,4500.,cameraPosition.y);
+
+      color=mix(color,vec3(.61,.765,.83),aerial*.85);
+    #endif
+    // The survey and continent share a physical coastline. Use the same
+    // pigments inside the border strip so the separate UV grids never form
+    // a visible rectangular edge, even from above.
+    if(extent.x>0.){
+      vec2 m=(world.xz-vec2(offset.x,-offset.y))*meters;
+      vec2 bounds=abs(m)-extent;
+      float amount=1.-smoothstep(8.,210.,abs(max(bounds.x,bounds.y)));
+      if(amount>0.){
+        float slope=dot(n,normalize(vec3(-.84,.93,-.7)));
+        vec3 dye=pow(max(base,vec3(.0001)),vec3(.4545));
+        vec3 seam=mix(dye,vec3(.398,.484,.293),.72)*(.83+.23*slope+.21*(fbm(m*.004)-.45));
+        seam=mix(seam,vec3(.641,.797,.851),.96*(1.-smoothstep(280.,1350.,cameraPosition.y)));
+        color=mix(color,seam,amount);
+      }
+    }
     gl_FragColor=vec4(color+.011*(hash(gl_FragCoord.xy)-.5),1.);
    }`,
   })

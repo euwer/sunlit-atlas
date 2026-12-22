@@ -76,6 +76,59 @@ async function start() {
  <div id="visiting" class="glass" hidden></div>
  <footer id="foot">${button('about', w.private ? 'Unofficial fan project' : 'About', 'info', true)}<i></i>${source(w)}</footer>
  <div id="message" role="status">Loading ${e(w.title)}…</div>`
+  if (w.survey?.continent) {
+    root.classList.add('continents')
+    const entry = w.districts[0]
+    const destination = w.places.find((p) => p.id === entry.id)!
+    root.insertAdjacentHTML(
+      'afterbegin',
+      `<section id="cover" aria-label="World atlas" hidden><div class="masthead">
+    <strong>Sunlit Atlas</strong>
+    <h1>${e(w.title)}</h1>
+    <svg viewBox="0 0 600 30" aria-hidden="true"><path stroke="currentColor" fill="none" stroke-width="1.5" d="M1 2H270L279 11H288L300 24L312 11H321L330 2H599M30 6H265L273 14H285L300 29L315 14H327L335 6H570M280 2L300 20L320 2Z"/><path fill="currentColor" d="M292 2L300 11L308 2Z"/></svg>
+    </div><div class="entry-actions"><button id="begin">World map</button><button data-enter="${entry.id}" class="feature-link">Explore ${e(destination.name)}</button></div></section>`,
+    )
+    const cover = get('#cover')
+    const dismiss = () => {
+      cover.hidden = true
+      root.classList.remove('opening')
+    }
+    const enter = currentURL().pathname === '/' && !currentURL().search
+    if (enter) {
+      root.classList.add('opening')
+      cover.hidden = false
+    }
+    root.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!(e.target as Element).closest('.entry-actions')) dismiss()
+      },
+      true,
+    )
+    root.addEventListener('click', dismiss, true)
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (
+          [
+            'Escape',
+            'ArrowDown',
+            'ArrowUp',
+            'ArrowLeft',
+            'ArrowRight',
+            '-',
+            '+',
+            '=',
+            'Home',
+            '/',
+          ].includes(e.key)
+        )
+          dismiss()
+      },
+      true,
+    )
+    window.addEventListener('wheel', dismiss, { passive: true, capture: true })
+  }
   const reading = get('#reading')
   const canvas = get<HTMLCanvasElement>('#view')
   const panel = get('#panel'),
@@ -88,6 +141,7 @@ async function start() {
     district: District | undefined,
     mode = 'region',
     labelsVisible = true
+  let deferred: Place | undefined
   let loading = false
   let timer: number,
     previous = 'home',
@@ -191,6 +245,7 @@ async function start() {
   async function navigate(p?: Place, inside = false, push = true) {
     cancel()
     if (inside && !viewer) {
+      deferred = p
       notify('Loading the map…')
       return
     }
@@ -236,7 +291,7 @@ async function start() {
   }
 
   function views(district: District, p: Place) {
-    visit.innerHTML = `${button('left', 'Rotate left', 'left')}<select id="stop" aria-label="District viewpoint"><option value="">${e(p.name)} · Overview</option>${district.stops.map((s, i) => `<option value="${i}">${e(s.name)}</option>`).join('')}</select>${button('right', 'Rotate right', 'right')}`
+    visit.innerHTML = `${button('left', 'Rotate left', 'left')}<label for="stop">Viewpoint</label><select id="stop" aria-label="District viewpoint"><option value="">${e(p.name)}</option>${district.stops.map((s, i) => `<option value="${i}">${e(s.name)}</option>`).join('')}</select>${button('right', 'Rotate right', 'right')}`
 
     get<HTMLSelectElement>('#stop').onchange = (ev) => {
       const value = (ev.currentTarget as HTMLSelectElement).value
@@ -286,6 +341,7 @@ async function start() {
     viewer?.reset()
   }
   const actions: Record<string, () => void> = {
+    begin: () => canvas.focus({ preventScroll: true }),
     brand: () => {
       chooseMode('region')
       void navigate()
@@ -391,7 +447,9 @@ async function start() {
   try {
     viewer = await (await viewerModule).makeView(canvas, w, pins.overlay, notify, syncCamera)
     if (get('#message').textContent?.startsWith('Loading ')) notify()
-    if (currentURL().pathname !== '/') await follow()
+    root.classList.add('loaded')
+    if (deferred) await navigate(deferred, true)
+    else if (currentURL().pathname !== '/') await follow()
   } catch (err) {
     console.error(err)
     root.hidden = true

@@ -12,6 +12,7 @@ import { output, readWorld, root } from './world.ts'
 
 const MiB = 1024 ** 2
 const budgets = {
+  skyline: { triangles: 95000, bytes: 3 * MiB },
   civic: { triangles: 130000, bytes: 4 * MiB },
   approach: { triangles: 50000, bytes: 2 * MiB },
   district: { triangles: 74_999, bytes: 3 * MiB - 1 },
@@ -91,11 +92,13 @@ export async function checkModel(bytes: Uint8Array, role: Role) {
   // getBounds applies parent transforms and dequantizes packed positions.
   const { min, max } = getBounds(scene)
   const [east, up, north] =
-    role === 'approach'
-      ? [180, 90, 160]
-      : role === 'district' || role === 'civic'
-        ? [90, 90, 70]
-        : [100, 55, 55]
+    role === 'skyline'
+      ? [190, 145, 190]
+      : role === 'approach'
+        ? [180, 90, 160]
+        : role === 'district' || role === 'civic'
+          ? [90, 90, 70]
+          : [100, 55, 55]
   assert(
     [east, up, north].every(
       (extent, i) => min[i] >= -extent - 0.01 && max[i] <= extent + 0.01 && min[i] <= max[i],
@@ -157,6 +160,13 @@ function models(world: World) {
     files.set(id + '.glb', world.survey ? 'civic' : 'district')
     if (approach) files.set(approach + '.glb', 'approach')
   }
+  if (world.survey?.continent) {
+    files.set('continent.glb', 'relief')
+    files.set('continent-detail.glb', 'detail')
+  }
+  for (const d of world.districts)
+    for (const key of d.extensions || []) files.set(key + '.glb', 'skyline')
+  for (const vessel of world.traffic || []) files.set(vessel.model + '.glb', 'district')
   return files
 }
 
@@ -199,7 +209,14 @@ export function checkSite(world: World, assets: string[]) {
 if (import.meta.main) {
   const world = readWorld()
   const files = models(world)
-  if (process.argv.includes('--site')) checkSite(world, ['field.png', ...files.keys()])
+  if (process.argv.includes('--site'))
+    checkSite(world, [
+      'field.png',
+      ...files.keys(),
+      ...(world.survey?.continent
+        ? ['continent-field.png', 'continent-pigment.webp', 'paint.webp']
+        : []),
+    ])
   else {
     checkField(readFileSync(join(root, 'assets', 'field.png')))
     for (const [file, role] of files) {
