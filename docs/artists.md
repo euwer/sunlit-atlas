@@ -4,6 +4,8 @@ Start with [a district proposal](https://github.com/euwer/sunlit-atlas/issues/ne
 
 ## Example · Port Serein
 
+![Port Serein with a fishing fleet, a stepped quay and striped lighthouse](port-serein.jpg)
+
 Imagine arriving by boat at this sheltered fishing port. The lighthouse should be easy to pick out above the roofs. Try a simple arrangement of boxes for the quay and houses, then add a cylinder for the tower. Post an overhead view and a view from the water. Agree on the shoreline, street connections and scale before adding detail.
 
 Use [Port Serein](../sample/assets/port-serein.glb) as a scale reference. Import it into a fresh Blender scene and inspect the base and silhouette. Its place ID is `port-serein`. The [coastal place data](../sample/places/coast.json) supplies its location. For a new district, choose a new ID with the maintainer and name your export after it.

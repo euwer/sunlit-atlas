@@ -1,4 +1,4 @@
-import type { World, Place, Point, District } from './schema.ts'
+import type { World, Place, District } from './schema.ts'
 import type { Overlay } from './viewer.ts'
 import { escape as e, route } from './content.ts'
 import { icon } from './icons.ts'
@@ -42,6 +42,8 @@ export function makePins(layer: HTMLElement, w: World) {
       height = innerHeight,
       mobile = width <= 720
     const obstacles: number[][] = []
+    const panel = document.getElementById('panel')!
+    const sheet = panel.hidden ? null : panel.getBoundingClientRect()
     const selected = pins.find((pin) => pin.p.id === chosen)
     for (const pin of selected ? [selected, ...pins.filter((pin) => pin !== selected)] : pins) {
       const { a, p, x, y, m } = pin
@@ -94,6 +96,12 @@ export function makePins(layer: HTMLElement, w: World) {
         a.hidden = true
         continue
       }
+      a.inert =
+        !!sheet &&
+        box[0] < sheet.right &&
+        box[2] > sheet.left &&
+        box[1] < sheet.bottom &&
+        box[3] > sheet.top
       obstacles.push(box)
       a.classList.toggle('active', active)
       a.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0) translate(-50%,-50%)'

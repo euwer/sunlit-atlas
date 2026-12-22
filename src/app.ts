@@ -89,7 +89,7 @@ async function start() {
   }
   function show(kind: string, title: string, html: string) {
     cancel()
-    labels.inert = true
+    viewer?.draw()
     previous = state
     state = kind
     panel.hidden = false
@@ -104,7 +104,7 @@ async function start() {
   function hide() {
     if (!panel.hidden) canvas.focus({ preventScroll: true })
     panel.hidden = true
-    labels.inert = false
+    viewer?.draw()
     state = 'home'
   }
   function index(term = '', group = '') {
@@ -173,6 +173,10 @@ async function start() {
   }
   async function navigate(p?: Place, inside = false, push = true) {
     cancel()
+    if (inside && !viewer) {
+      notify('Loading the map…')
+      return
+    }
     const next = inside ? w.districts.find((d) => d.id === p?.id) : undefined
     if (next || district) {
       if (next) {

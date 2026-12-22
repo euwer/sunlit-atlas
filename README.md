@@ -2,6 +2,8 @@
 
 An open-source 3D atlas for communities building worlds together. Explore the Bellwater Isles, follow a place into its history or orbit the fishing boats in Port Serein. Every place has a permanent link and a text edition.
 
+![A 3D relief of the Bellwater Isles with marked regions and a place index](docs/bellwater.jpg)
+
 ## Run the sample
 
 Use Node.js 24 and npm. The original meshes ship with this repository.

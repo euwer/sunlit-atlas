@@ -93,6 +93,20 @@ async function test(mobile: boolean) {
       return times.slice(1).map((t, i) => Math.round(t - times[i]))
     })
     console.log('Pan intervals (ms)', timings, 'median', timings.slice().sort((a, b) => a - b)[7])
+    const firstPin = p.locator('#pins .major:visible').first()
+    const anchor = await firstPin.getAttribute('href')
+    const bounds = await firstPin.boundingBox()
+    assert(bounds && anchor)
+    const center = [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2]
+    await p.mouse.move(center[0], center[1])
+    await p.mouse.down()
+    await p.mouse.move(center[0] + 35, center[1] + 15, { steps: 2 })
+    await p.mouse.up()
+    assert.equal(p.url(), url + '/', 'Dragging a label must not open it')
+    await firstPin.click()
+    await p.waitForURL(url + anchor)
+    await p.click('#close')
+    await p.waitForURL(url + '/')
     await p.click('#plus')
     await p.waitForFunction(() => Number(document.querySelector('canvas')?.dataset.zoom) > 1)
     await p.keyboard.press('Home')
@@ -105,6 +119,33 @@ async function test(mobile: boolean) {
   await p.waitForURL(url + path)
   assert.equal(await p.textContent('#contents h1'), hero.name)
   await audit(p, mobile ? 'phone place' : 'desktop place')
+  if (!mobile) {
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const pattern = '**/assets/' + district.id + '.glb'
+    await p.route(
+      pattern,
+      async (route) => {
+        await blocked
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    const started = p.waitForRequest(pattern)
+    await p.click('#contents [data-enter]')
+    await started
+    await p.keyboard.press('Escape')
+    await p.waitForURL(url + '/')
+    const received = p.waitForResponse(pattern)
+    release()
+    await received
+    await p.waitForTimeout(300)
+    assert.equal(p.url(), url + '/', 'Cancelled visit must not take over navigation')
+    await p.goBack()
+    await p.waitForURL(url + path)
+  }
   await p.click('#contents [data-enter]')
   await p.waitForURL(url + path + '?visit=1')
   await p.selectOption('#stop', '0')

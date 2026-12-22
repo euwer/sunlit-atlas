@@ -24,14 +24,15 @@
   "seas": [
     { "name": "The Blue Court", "point": [4, 35], "angle": -5 },
     { "name": "Bellwater Sound", "point": [31, 1], "angle": -68 },
-    { "name": "Gull Strait", "point": [-36, -8], "angle": -10 }
+    { "name": "Gull Strait", "point": [-35, -8], "angle": -56 }
   ],
   "districts": [
     {
       "id": "port-serein",
       "description": "Follow the fishing boats to Market Quay, climb the steps to the bell tower or visit the lighthouse at Red Point.",
       "width": 122,
-      "height": 79,
+      "height": 90,
+      "water": { "level": -1.68, "color": "#13445b" },
       "target": 12,
       "stops": [
         { "name": "Fishing fleet", "point": [-16, -21, 3] },

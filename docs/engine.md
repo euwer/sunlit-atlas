@@ -19,7 +19,7 @@ The other world's generated site lives in its own `site/` directory. Serve only 
 - `confirmed` means the source establishes the location. Use `inferred` when the placement follows from relationships and `interpretation` for an artist's decision.
 - For `unknown` or `non-geographic` locations use `point: null`. Their pages and search results still work.
 - Atlas coordinates are schematic. X increases east from −100 to 100 and Y increases north from −55 to 55. Elevation is Z in Blender. Conversion to glTF gives (east, height, −north). Sea level is zero. Districts use their own coordinates in metres.
-- To add a visitable district, add a world manifest entry matching a mapped place, put its GLB in `assets/<id>.glb`, credit the artist and supply the editable model or generator. Width and height control the overview framing. Target sets the initial vertical focus. Stops are named camera targets in Blender coordinates.
+- To add a visitable district, add a world manifest entry matching a mapped place, put its GLB in `assets/<id>.glb`, credit the artist and supply the editable model or generator. Width and height control the overview framing. Target sets the initial vertical focus. Stops are named camera targets in Blender coordinates. For a coastal model, the optional `water` object extends a flat sea beyond its edges. Set `level` just below your lowest water vertex and `color` to the outer water color in six-digit hex notation.
 
 ## Geometry and tests
 

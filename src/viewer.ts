@@ -229,6 +229,13 @@ export async function makeView(
   }
   let request = 0
   const cache = new Map<string, T.Group>()
+  const horizon = new T.Mesh(
+    new T.PlaneGeometry(1200, 1200),
+    new T.MeshStandardMaterial({ roughness: 0.5 }),
+  )
+  horizon.rotation.x = -Math.PI / 2
+  horizon.visible = false
+  scene.add(horizon)
   async function setDistrict(d?: District) {
     const ticket = ++request
     let next: T.Group | undefined
@@ -241,6 +248,11 @@ export async function makeView(
       }
       if (ticket !== request) return false
       cache.set(d.id, next)
+    }
+    horizon.visible = !!d?.water
+    if (d?.water) {
+      horizon.position.y = d.water.level
+      horizon.material.color.set(d.water.color)
     }
     if (model) scene.remove(model)
     model = next

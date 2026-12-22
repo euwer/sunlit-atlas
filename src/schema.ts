@@ -40,6 +40,9 @@ export const book = z
         width: z.number().positive(),
         height: z.number().positive(),
         target: z.number(),
+        water: z
+          .strictObject({ level: z.number(), color: z.string().regex(/^#[0-9a-f]{6}$/i) })
+          .optional(),
         stops: z.array(
           z.strictObject({ name: label, point: z.tuple([z.number(), z.number(), z.number()]) }),
         ),

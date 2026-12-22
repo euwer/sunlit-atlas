@@ -19,7 +19,7 @@ shade=np.maximum(0,ao)
 # Shadows cast southeast. Smooth half-shadow in the lee of peaks.
 for step in range(1,51,2):
     obstruction=np.roll(elevation,(step//2,step),(0,1))-elevation-step/9*.78
-    shade=np.maximum(shade,obstruction**1)
+    shade=np.maximum(shade,obstruction)
 light=1-.61*nd.gaussian_filter(np.clip(shade*1.65,0,1),1.25)
 channels=np.stack([shelf,light,np.clip(elevation/10,0,1)],axis=-1)
 Image.fromarray(np.round(255*channels).astype('uint8')).save(sys.argv[2],optimize=True)
