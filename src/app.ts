@@ -57,7 +57,7 @@ async function start() {
    <div class="glass">${button('labels', 'Toggle labels', 'eye')}${button('tilt', 'Change perspective', 'layers')}</div>
  </div>
  <div id="visiting" class="glass" hidden></div>
- <footer id="foot">${button('about', w.private ? 'Fan project' : 'About', 'info', true)}<i></i>${source(w)}</footer>
+ <footer id="foot">${button('about', w.private ? 'Unofficial fan project' : 'About', 'info', true)}<i></i>${source(w)}</footer>
  <div id="message" role="status">Charting ${e(w.title)}…</div>`
   const reading = get('#reading')
   const canvas = get<HTMLCanvasElement>('#view')
@@ -152,7 +152,7 @@ async function start() {
    <p class="lead">${w.places.length} entries in ${e(w.title)}. ${w.places.filter((p) => p.point).length} have map positions. You can find every entry in the index.</p>
    <h2>Exploring</h2><p>Drag to pan. Pinch, scroll or double-click to zoom. Select a name to read its story. Inside a district, drag to orbit and use two fingers or Shift and drag to pan.</p>
    <p>Use arrow keys to pan, + and − to zoom, Home to reset, / to search and Escape to go back. In a district, Q and E rotate.</p>
-   <p><a href="${e(location.pathname)}?read=1">Open the text edition →</a></p>
+   <p><a href="${e(location.pathname)}?read=1">Open the text edition ${icon('next')}</a></p>
    <h2>Credits and terms</h2>${credits(w)}</article>`,
     )
   }

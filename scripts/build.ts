@@ -1,4 +1,5 @@
 import { build } from 'esbuild'
+import { icon } from '../src/icons.ts'
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { root, output, readWorld } from './world.ts'
@@ -80,7 +81,7 @@ function page(p?: Place) {
 <meta name="theme-color" content="#081b24">${w.private ? '<meta name="robots" content="noindex,nofollow">' : '<link rel="canonical" href="' + e(base + path) + '">'}
 <link rel="icon" href="/sun.svg"><link rel="preload" href="/display.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
-<body><main id="reading"><nav><a href="/">Sunlit Atlas · ${e(w.title)}</a> · <a href="#index">Place index</a> · <a href="${e(w.source)}">Source ↗</a></nav>
+<body><main id="reading"><nav><a href="/">Sunlit Atlas · ${e(w.title)}</a> · <a href="#index">Place index</a> · <a href="${e(w.source)}">Source ${icon('out')}</a></nav>
 ${p ? article(w, p, false) : `<h1>${e(w.title)}</h1><p>${e(summary)}</p>`}
 <h2 id="index">Place index</h2>${list(w.places)}<footer>${credits(w)}</footer></main>
 <div id="atlas" hidden></div></body></html>`,

@@ -100,6 +100,11 @@ a:hover {
   margin: 0 auto;
   padding: 40px 24px;
 }
+a .icon {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.12em;
+}
 #reading nav,
 #reading footer {
   padding: 20px 0;

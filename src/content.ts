@@ -1,3 +1,4 @@
+import { icon } from './icons.ts'
 import type { World, Place } from './schema.ts'
 export const route = (p: Place) => '/places/' + p.id + '/'
 export function escape(text: string) {
@@ -41,17 +42,17 @@ export function article(world: World, p: Place, interactive = true) {
  <h1>${e(p.name)}</h1>
  ${p.aliases.length ? `<em>Also known as ${p.aliases.map(e).join(', ')}</em>` : ''}
  <p class="lead">${e(p.summary)}</p>
- ${district && interactive ? `<button class="primary" data-enter="${p.id}">Explore district in 3D <span aria-hidden="true">→</span></button><p>${e(district.description)}</p>` : ''}
+ ${district && interactive ? `<button class="primary" data-enter="${p.id}">Explore district in 3D ${icon('next')}</button><p>${e(district.description)}</p>` : ''}
  ${items.length ? `<h2>Places in ${e(p.name)}</h2>${list(items)}` : ''}
  <h2>Placement · ${e(p.placement)}</h2>
  <p>${e(p.note)}${p.point ? '' : ' This entry has no map pin.'}</p>
  <h2>Sources</h2>
- <ul>${p.sources.map((s) => `<li><a href="${e(s.url)}" target="_blank" rel="noopener noreferrer">${e(s.title)} ↗</a></li>`).join('')}</ul>
+ <ul>${p.sources.map((s) => `<li><a href="${e(s.url)}" target="_blank" rel="noopener noreferrer">${e(s.title)} ${icon('out')}</a></li>`).join('')}</ul>
  <small>Checked ${p.checked}</small></article>`
 }
 export function credits(w: World) {
   return (
     [...w.notices, ...w.credits].map((t) => '<p>' + e(t) + '</p>').join('') +
-    `<p><a href="${e(w.source)}">Engine source · AGPL-3.0-only ↗</a> · <a href="/credits.txt">Software credits</a></p>`
+    `<p><a href="${e(w.source)}">Engine source · AGPL-3.0-only ${icon('out')}</a> · <a href="/credits.txt">Software credits</a></p>`
   )
 }
