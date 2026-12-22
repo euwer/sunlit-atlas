@@ -2,6 +2,7 @@ import { z } from 'zod'
 const id = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 const label = z.string().trim().min(1)
 const point = z.tuple([z.number().min(-100).max(100), z.number().min(-55).max(55)])
+const orbit = z.tuple([z.number().positive(), z.number().min(0.02).max(1.55), z.number()])
 const link = z.url({ protocol: /^https$/ })
 export const place = z
   .strictObject({
@@ -81,6 +82,9 @@ export const book = z
         width: z.number().positive(),
         height: z.number().positive(),
         target: z.number(),
+        overview: z
+          .strictObject({ offset: z.tuple([z.number(), z.number()]), camera: orbit })
+          .optional(),
         canal: z
           .strictObject({
             level: z.number().positive(),
@@ -94,10 +98,9 @@ export const book = z
         stops: z.array(
           z.strictObject({
             name: label,
+            track: id.optional(),
             point: z.tuple([z.number(), z.number(), z.number()]),
-            camera: z
-              .tuple([z.number().positive(), z.number().min(0.02).max(1.55), z.number()])
-              .optional(),
+            camera: orbit.optional(),
           }),
         ),
       }),
@@ -110,6 +113,11 @@ export const book = z
       ctx.addIssue({ code: 'custom', message })
     }
     if (ids.size !== w.places.length) issue('Duplicate place ID')
+    for (const district of w.districts)
+      for (const stop of district.stops) {
+        if (stop.track && !w.traffic?.some((t) => t.flight && t.model === stop.track))
+          issue('Unknown flight model ' + stop.track)
+      }
     if (w.survey && (!w.districts.length || !w.districts.some((d) => d.canal)))
       issue('A metric survey requires a basin and at least one district')
     if (w.districts.some((d) => !w.survey && d.approach)) issue('Approaches require a metric survey')

@@ -166,18 +166,18 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      float sky=smoothstep(720.,1600.,range);
      float haze=(1.-close)*(1.-sky)*district;
      float shade=1.-smoothstep(.20,.62,key);
-     col=mix(vec3(key),col,1.-.125*close-.128*haze-.095*sky*district);
-     col=mix(col,vec3(.25,.414,.55),.16*haze);
+     col=mix(vec3(key),col,1.-.083*close-.038*haze-.069*sky*district);
+     col=mix(col,vec3(.25,.414,.55),.026*haze);
      float warm=smoothstep(-.165,.046,c.r-c.b);
      col+=mix(vec3(-.002,.001,-.017),vec3(.053,.013,-.047),warm)*close*shade;
      col+=vec3(.002,.003,-.008)*haze*shade;
      // Model a narrow, warm glancing light falling across a dark silhouette.
      float glint=max(0.,nearLight-key)*smoothstep(.40,.81,nearLight);
      float glow=max(0.,illumination-key)*smoothstep(.38,.82,illumination);
-     col+=vec3(1.,.79,.57)*(.116*glint+.22*glow);
+     col+=vec3(1.,.79,.57)*(.086*glint+.136*glow);
      float relief=clamp(key-nearLight,-.123,.203);
      col+=vec3(1.,.9,.85)*relief*(.06+.203*close+.15*dab);
-     col+=(key-.41)*(.14*close+.065*(1.-sky));
+     col+=(key-.41)*(.11*close+.078*(1.-sky));
      // Shade stays legible below the eaves. Keep the warm ivory lift on
      // sunlit masonry and leave the cloud highlights at sky exposure.
      col+=vec3(.045,.037,.002)*smoothstep(.414,.77,key)*(1.-sky);

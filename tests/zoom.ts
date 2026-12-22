@@ -28,6 +28,9 @@ async function state(page: Page) {
     range: Number(dataset.range),
     loaded: (dataset.loaded || '').split(',').filter(Boolean),
     focus: dataset.focus,
+    pitch: Number(dataset.pitch),
+    yaw: Number(dataset.yaw),
+    center: dataset.center,
   }))
 }
 
@@ -149,7 +152,44 @@ async function roundTrip(page: Page, requests: string[]) {
   )
 }
 
-async function run(mode: 'desktop' | 'touch' | 'missing') {
+async function orbit(page: Page) {
+  const before = await state(page)
+  const { width, height } = page.viewportSize()!
+  const x = width * 0.53,
+    y = height * 0.52
+  await page.mouse.move(x, y)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(x + 80, y + (before.pitch > 1 ? -74 : 74))
+  await page.mouse.up({ button: 'right' })
+  await page.waitForFunction((yaw) => {
+    const d = document.querySelector('canvas')?.dataset
+    return d?.moving === 'false' && Math.abs(Number(d.yaw) - yaw) > 0.25
+  }, before.yaw)
+  const after = await state(page)
+  assert(Math.abs(after.pitch - before.pitch) > 0.2, 'Right drag should change pitch')
+  assert.equal(after.range, before.range)
+  assert.equal(after.center, before.center, 'Orbit panned the map')
+  await page.mouse.move(width / 2, height / 2)
+  await page.mouse.wheel(0, -150)
+  const closer = await changed(page, after.zoom, 1)
+  assert.equal(closer.yaw, after.yaw)
+  assert(Math.abs(closer.pitch - after.pitch) < 0.015, 'Wheel changed tilt too much')
+  await page.mouse.wheel(0, 150)
+  const back = await changed(page, closer.zoom, -1)
+  assert.equal(back.pitch, after.pitch)
+  assert.equal(back.yaw, after.yaw)
+  await page.mouse.down({ button: 'left' })
+  await page.mouse.move(width / 2 - 40, height / 2 + 18)
+  await page.mouse.up({ button: 'left' })
+  await page.waitForFunction((center) => {
+    const d = document.querySelector('canvas')?.dataset
+    return d?.moving === 'false' && d.center !== center
+  }, back.center)
+  const moved = await state(page)
+  assert.equal(moved.yaw, back.yaw)
+  assert.equal(moved.pitch, back.pitch)
+}
+async function run(mode: 'desktop' | 'touch' | 'missing' | 'orbit') {
   const mobile = mode === 'touch'
   const context = await browser.newContext({
     viewport: mobile ? { width: 390, height: 844 } : { width: 864, height: 540 },
@@ -235,7 +275,19 @@ async function run(mode: 'desktop' | 'touch' | 'missing') {
       frame()
       return () => ({ faults: [...faults], timings, movingFrames })
     })
-    if (mode === 'touch') await pinch(page)
+    if (mode === 'orbit') {
+      await orbit(page)
+      await page.keyboard.press('Home')
+      await page.waitForFunction(
+        () =>
+          Number(document.querySelector('canvas')?.dataset.yaw) === 0 ||
+          Number(document.querySelector('canvas')?.dataset.yaw) === 0.035,
+      )
+      await page.locator(pin).click()
+      await page.locator('button.primary[data-enter="' + first.id + '"]').click()
+      await page.waitForSelector('#view[data-focus="' + first.id + '"]')
+      await orbit(page)
+    } else if (mode === 'touch') await pinch(page)
     else if (mode === 'desktop') await roundTrip(page, requests)
     else {
       await approach(page)
@@ -277,6 +329,7 @@ async function run(mode: 'desktop' | 'touch' | 'missing') {
 }
 
 try {
+  await run('orbit')
   await run('desktop')
   await run('touch')
   await run('missing')

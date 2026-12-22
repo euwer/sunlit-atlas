@@ -15,7 +15,7 @@ npm run build
 npm start
 ```
 
-Open [the map](http://localhost:3000), [Port Serein](http://localhost:3000/places/port-serein/?visit=1) or [the text edition](http://localhost:3000/?read=1). Drag to pan, pinch or scroll to zoom, and press **/** to search. **Home** resets the view. In a district, drag to orbit, pan with Shift and drag, or use the viewpoint menu.
+Open [the map](http://localhost:3000), [Port Serein](http://localhost:3000/places/port-serein/?visit=1) or [the text edition](http://localhost:3000/?read=1). Drag to pan, pinch or scroll to zoom, and press **/** to search. **Home** resets the view. Hold the right mouse button and drag to rotate or tilt at any distance. In a district on a touchscreen, drag to orbit and use two fingers to pan.
 
 ## Help build a world
 

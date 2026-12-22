@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'meshoptimizer/decoder'
-import { createTraffic } from './traffic.ts'
+import { createTraffic, flightPose, type TrafficPath } from './traffic.ts'
 import { createBasin, paintArchitecture, artSheet, tideClock } from './atmosphere.ts'
 import { makeBackdrop } from './backdrop.ts'
 import { makeGlaze } from './glaze.ts'
@@ -87,6 +87,9 @@ export async function makeSurvey(
   })
   let view = home(),
     target = home()
+  let tracking: TrafficPath | undefined
+  let bookmark: Site | undefined
+  const trackedPoint = new T.Vector3()
   let flight: { from: Orbit; start: number; duration: number } | undefined
   let frame = 0,
     last = 0,
@@ -100,11 +103,13 @@ export async function makeSurvey(
   const loaded = new Set<string>()
   const origin = new T.Vector3()
   const pointers = new Map<number, Point>()
+  let orbitPointer: number | undefined
   function project(x: number, y: number, z = 0): Point {
     const site = sites.find((a) => Math.abs(a.x - east(x)) < 1 && Math.abs(a.y - north(y)) < 1)
     const pos = origin
       .set(east(x), site ? site.base + site.d.target : z * factor, -north(y))
       .project(camera)
+    if (pos.z > 1 || pos.z < -1) return [-10000, -10000]
     return [((1 + pos.x) * width) / 2, ((1 - pos.y) * height) / 2]
   }
   function resize() {
@@ -248,14 +253,17 @@ export async function makeSurvey(
       })
       .catch(() => warn('Using the lighter terrain mesh.'))
   }
-  function station(site: Site, zoom = range / 130): Orbit {
+  function station(site: Site): Orbit {
+    const [dx, dy] = site.d.overview?.offset ?? [0, 3]
+    const [radius, tilt, yaw] =
+      site.d.overview?.camera ?? (site.d.canal ? [139, 0.245, 0.19] : [162, 0.074, 0.196])
     return {
-      x: site.x,
-      y: site.y + 3,
+      x: site.x + dx,
+      y: site.y + dy,
       z: site.base + site.d.target,
-      zoom,
-      tilt: site.d.canal ? 0.27 : 0.041,
-      yaw: site.d.canal ? 0.21 : 0.168,
+      zoom: range / radius,
+      tilt,
+      yaw,
     }
   }
   function nearest(x: number, y: number) {
@@ -322,6 +330,17 @@ export async function makeSurvey(
     tideClock.value = simulation
     last = now
     let moving = false
+    if (tracking && view.zoom > 1.35) {
+      flightPose(tracking, simulation, tracking.phase, true, trackedPoint)
+      target.x = trackedPoint.x
+      target.y = -trackedPoint.z
+      target.z = trackedPoint.y
+      if (!flight) {
+        view.x = target.x
+        view.y = target.y
+        view.z = target.z
+      }
+    }
     const angle = target.yaw - view.yaw
     const unsettled =
       Math.abs(Math.log(view.zoom / target.zoom)) > 0.00017 ||
@@ -349,7 +368,7 @@ export async function makeSurvey(
     const { x, y, z, zoom, tilt, yaw } = view
     const r = range / zoom
     camera.near = Math.max(0.35, r * 0.013)
-    camera.far = Math.max(1500, r * 3.1)
+    camera.far = Math.max(2900, r * 3.1)
     camera.updateProjectionMatrix()
     const horizontal = r * Math.cos(tilt)
     camera.position.set(
@@ -371,10 +390,15 @@ export async function makeSurvey(
       grid.visible = !detailed.visible
     }
     const { site, distance } = nearest(x, y)
-    const near = zoom > 2.65 && distance < 154 && loaded.has(site.d.id) ? site.d.id : ''
+    const near =
+      bookmark && zoom > 1.35
+        ? bookmark.d.id
+        : zoom > 2.65 && distance < Math.max(154, site.d.width * 0.56) && loaded.has(site.d.id)
+          ? site.d.id
+          : ''
     if (near !== focusId) {
       focusId = near
-      if (near && !flight) intent = site
+      if (near && !flight) intent = getSite(near)
       onFocus(near)
     }
     if (
@@ -385,12 +409,17 @@ export async function makeSurvey(
       !canvas.dataset.rendered
     )
       overlay(project, zoom, yaw)
-    backdrop.prepare(!active && !motion.matches && !dirty && !!animation && !document.hidden)
+    backdrop.prepare(
+      !tracking && !active && !motion.matches && !dirty && !!animation && !document.hidden,
+    )
     dirty = false
     glaze(scene, camera)
     canvas.dataset.rendered = 'true'
     canvas.dataset.zoom = zoom.toFixed(7)
     canvas.dataset.range = r.toFixed(3)
+    canvas.dataset.pitch = tilt.toFixed(6)
+    canvas.dataset.yaw = yaw.toFixed(6)
+    canvas.dataset.center = [x, y, z].map((n) => n.toFixed(3)).join(',')
     canvas.dataset.focus = near
     canvas.dataset.loaded = [...loaded].join(',')
     canvas.dataset.moving = String(active)
@@ -417,7 +446,7 @@ export async function makeSurvey(
   function rayOffset(dx: number, dy: number): Point {
     const a = (2 * Math.tan((camera.fov * Math.PI) / 360)) / height
     const t = range / target.zoom
-    const q = Math.max(0.12, Math.sin(target.tilt) + dy * a * Math.cos(target.tilt))
+    const q = Math.max(0.34, Math.sin(target.tilt) + dy * a * Math.cos(target.tilt))
     const u = (dx * a * t * Math.sin(target.tilt)) / q,
       v = (-dy * a * t) / q
     const c = Math.cos(target.yaw),
@@ -435,7 +464,7 @@ export async function makeSurvey(
     const center = nearest(target.x, target.y)
     if (amount > 1) {
       if (pick) intent = pick
-      else if (!intent && prev < 2.8 && pointed.distance < Math.min(600, 150 / prev))
+      else if (!intent && prev < 2.8 && pointed.distance < Math.min(800, 170 / prev))
         intent = pointed.site
       else if (!intent && center.distance < 192 && prev > 0.48) intent = center.site
       else if (!intent && !dx && !dy && atlas && center.distance < (range / prev) * 0.05)
@@ -445,25 +474,27 @@ export async function makeSurvey(
     // The automatic descent is weighted by log distance so fractional
     // wheel deltas never kick the camera toward a marker in a single step.
     const closest = Math.min(pointed.distance, center.distance)
-    const maxZoom = intent || !atlas ? 17 : mix(0.24, 17, 1 - smooth(closest, 210, 630))
+    const maxZoom = bookmark
+      ? range / 27
+      : intent || !atlas
+        ? 17
+        : mix(0.24, 17, 1 - smooth(closest, 210, 630))
     const next = clamp(prev * amount, min, Math.max(prev, maxZoom))
     if (Math.abs(prev - next) < 1e-8) return
-    const grade = (zoom: number) => smooth(Math.log(zoom), Math.log(0.92), Math.log(range / 130))
-    const level = (zoom: number) => (atlas ? mix(1.435, 1.2, smooth(zoom, 0.05, 0.92)) : 1.2)
-    const canonical = (zoom: number) => mix(level(zoom), intent?.d.canal ? 0.27 : 0.041, grade(zoom))
-    // Preserve a manually chosen orbit through small wheel reversals. Ease
-    // deviations back to north only while retreating toward a wider chart.
-    const retain = amount >= 1 ? 1 : Math.pow(Math.min(next, 4.2) / Math.min(prev, 4.2), 1.9)
-    target.tilt = canonical(next) + (target.tilt - canonical(prev)) * retain
-    const bearing = intent?.d.canal ? 0.21 : 0.168
-    const delta = target.yaw - bearing * grade(prev)
-    target.yaw = bearing * grade(next) + Math.atan2(Math.sin(delta), Math.cos(delta)) * retain
+    // The wheel is a dolly. Make only a small reversible pitch correction
+    // over the entire range of the atlas; rotation belongs to the user.
+    const pitchBias = (v: number) => 0.12 * smooth(Math.log(v), Math.log(fit()), Math.log(8))
+    target.tilt = clamp(target.tilt + pitchBias(prev) - pitchBias(next), 0.035, 1.52)
     target.zoom = next
+    if (next < 2.65 && amount < 1) {
+      tracking = undefined
+      bookmark = undefined
+    }
     const [c, d] = rayOffset(dx, dy)
-    const preserve = 1 - smooth(Math.max(next, prev), 0.82, 2.4)
+    const preserve = (1 - smooth(Math.max(next, prev), 0.82, 2.4)) * smooth(target.tilt, 0.12, 0.75)
     target.x += (a - c) * preserve
     target.y += (b - d) * preserve
-    if (intent) {
+    if (intent && !bookmark) {
       const site = station(intent)
       if (amount > 1 && prev < range / 130) {
         const strength = smooth(next, 0.085, 1.35)
@@ -472,6 +503,7 @@ export async function makeSurvey(
         target.y = mix(target.y, site.y, ease)
       }
       const baseline = (zoom: number) => mix(15, site.z, smooth(zoom, 0.7, 4.2))
+      const retain = amount >= 1 ? 1 : Math.pow(Math.min(next, 4.2) / Math.min(prev, 4.2), 1.6)
       target.z = baseline(next) + (target.z - baseline(prev)) * retain
       if (amount < 1 && next <= 0.38) intent = undefined
     }
@@ -484,6 +516,8 @@ export async function makeSurvey(
     move()
   }
   function shift(dx: number, dy: number) {
+    if (!dx && !dy) return
+    tracking = undefined
     stopFlight()
     const amount = ((range / target.zoom) * 2 * Math.tan((camera.fov * Math.PI) / 360)) / height
     const c = Math.cos(target.yaw),
@@ -493,11 +527,18 @@ export async function makeSurvey(
     const [x, y] = [c * u - s * v, s * u + c * v]
     target.x -= x
     target.y -= y
-    if (target.zoom < 2.8 && pointers.size < 2 && Math.hypot(dx, dy) > 0) intent = undefined
+    if (
+      bookmark &&
+      Math.hypot(target.x - bookmark.x, target.y - bookmark.y) > Math.max(180, bookmark.d.width * 0.65)
+    )
+      bookmark = undefined
+    if (!bookmark && target.zoom < 2.8 && pointers.size < 2) intent = undefined
     move()
   }
   let request = 0
   async function setDistrict(d?: District) {
+    tracking = undefined
+    bookmark = undefined
     const ticket = ++request
     if (!d) return true
     const site = getSite(d.id)!
@@ -508,8 +549,12 @@ export async function makeSurvey(
     return true
   }
   function focus([x, y]: Point, zoomLevel: number, z = 0) {
+    tracking = undefined
+    bookmark = undefined
     if (intent && zoomLevel === 2.65) {
       const stop = intent.d.stops.find((s) => s.point[0] === x && s.point[1] === y && s.point[2] === z)
+      bookmark = intent
+      tracking = stop?.track ? w.traffic?.find((t) => t.flight && t.model === stop.track) : undefined
       const [radius, tilt, yaw] = stop?.camera ?? [50, 0.39, x > 0 ? -0.3 : 0.27]
       target = {
         ...station(intent),
@@ -540,6 +585,8 @@ export async function makeSurvey(
     travelTo(target)
   }
   function reset() {
+    tracking = undefined
+    bookmark = undefined
     intent = undefined
     travelTo(home())
   }
@@ -562,8 +609,13 @@ export async function makeSurvey(
       : { x: a[0], y: a[1], length: 1 }
   }
   for (const surface of [canvas, pins]) {
+    surface.oncontextmenu = (e) => e.preventDefault()
     surface.onpointerdown = (e) => {
-      if (pointers.size >= 2) return
+      if (pointers.size >= 2 || (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2)) return
+      if (e.button === 2) {
+        orbitPointer = e.pointerId
+        e.preventDefault()
+      }
       if (!pointers.size) dragged = 0
       else dragged = 12
       const pin = (e.target as Element).closest<HTMLElement>('.pin')
@@ -581,7 +633,12 @@ export async function makeSurvey(
       dragged += Math.hypot(dx, dy)
       if (pointers.size === 2)
         zoom(now.length / old.length, now.x - width / 2, now.y - height / 2, true)
-      if (focusId && pointers.size === 1 && !e.shiftKey && e.buttons !== 2) {
+      if (
+        pointers.size === 1 &&
+        (orbitPointer === e.pointerId ||
+          (e.buttons & 2) !== 0 ||
+          (e.pointerType === 'touch' && !!focusId && !e.shiftKey))
+      ) {
         stopFlight()
         target.yaw -= dx * 0.006
         target.tilt += dy * 0.004
@@ -592,6 +649,7 @@ export async function makeSurvey(
       surface.onpointercancel =
       surface.onlostpointercapture =
         (e) => {
+          if (orbitPointer === e.pointerId) orbitPointer = undefined
           pointers.delete(e.pointerId)
           draw()
         }
@@ -617,7 +675,6 @@ export async function makeSurvey(
     },
     true,
   )
-  canvas.oncontextmenu = (e) => e.preventDefault()
   canvas.ondblclick = (e) => zoom(1.72, e.clientX - width / 2, e.clientY - height / 2)
   canvas.addEventListener('webglcontextrestored', () => {
     renderer.shadowMap.needsUpdate = true

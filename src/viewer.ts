@@ -147,9 +147,7 @@ export async function makeView(
     last = now
     const moving = ease(view, target, motion.matches || dt > 115 ? 1 : 1 - Math.exp(-dt / 61))
     const { x, y, z, zoom, yaw } = view
-    const tilt = district
-      ? view.tilt
-      : Math.max(0.66, view.tilt - Math.min(0.53, Math.max(0, zoom - 1) * 0.22))
+    const tilt = view.tilt
     const radius = 350 * Math.cos(tilt)
     canvas.parentElement!.classList.toggle('nearby', !district && zoom > (small.matches ? 3 : 1.75))
     camera.position.set(
@@ -199,6 +197,8 @@ export async function makeView(
       !district &&
       painted &&
       painted.zoom === zoom &&
+      painted.yaw === yaw &&
+      yaw === 0 &&
       painted.tilt === tilt &&
       Math.max(Math.abs(dx), Math.abs(dy)) <= margin
     ) {
@@ -319,7 +319,7 @@ export async function makeView(
     return true
   }
   function turn(angle: number) {
-    if (district) target.yaw += angle
+    if (angle) target.yaw += angle
     else target.tilt = target.tilt > 1.3 ? 1.1 : 1.56
     move()
   }
@@ -355,7 +355,10 @@ export async function makeView(
     const b = gesture()
     dragged += Math.hypot(b.x - a.x, b.y - a.y)
     if (pointers.size === 2) zoom(b.distance / a.distance, b.x - width / 2, b.y - height / 2, true)
-    if (district && pointers.size === 1 && !e.shiftKey && e.buttons !== 2) {
+    if (
+      pointers.size === 1 &&
+      (e.buttons & 2 || (district && e.pointerType === 'touch' && !e.shiftKey))
+    ) {
       target.yaw -= (b.x - a.x) * 0.008
       target.tilt += (b.y - a.y) * 0.006
     } else pan(target, b.x - a.x, b.y - a.y, base * target.zoom)
@@ -371,8 +374,8 @@ export async function makeView(
     },
     true,
   )
-  canvas.oncontextmenu = (e) => e.preventDefault()
   for (const surface of [canvas, pinLayer]) {
+    surface.oncontextmenu = (e) => e.preventDefault()
     surface.onpointerdown = down
     surface.onpointermove = drag
     surface.onlostpointercapture =

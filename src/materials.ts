@@ -96,7 +96,7 @@ export function paintLand(
      float curvature = 1.-smoothstep(185.,1050.,cameraPosition.y);
      float reach = max(0.,distance(v.xz,cameraPosition.xz)-460.);
      vec2 over=abs(v.xz)-extent;
-     v.y -= reach*reach*.00095*curvature*smoothstep(0.,260.,max(over.x,over.y));
+     v.y -= reach*reach*.00036*curvature*smoothstep(0.,260.,max(over.x,over.y));
      #endif
      world=v.xyz/meters+vec3(offset.x,0.,-offset.y); base=color.rgb;
      vec3 transformedNormal=normalMatrix*normal;
@@ -182,6 +182,22 @@ vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow
   col += vec3(.021,.036,.054)*max(-relief,0.);
   col += vec3(.063,.056,.045)*rock*max(relief,0.);
   col += vec3(.068,.063,.050)*rock*smoothstep(.35,.91,relief+.21*blade);
+  // Use world-space brush marks on cliff faces, where an overhead color
+  // field would smear the hillside into a single vertical stripe.
+  float exposure=smoothstep(.15,.55,1.-normalWorld.y);
+  if(extent.x>0. && exposure>.0){
+    vec3 q=world*meters;
+    vec2 side=vec2(.82*q.x+.71*q.z,q.y+.12*q.x-.07*q.z);
+    float broad=fbm(side*vec2(.087,.043))-.47;
+    float strata=fbm(side*vec2(.068,.56)+vec2(.82,1.3)*broad)-.47;
+    float crack=abs(fract(side.x*.113+.36*broad+strata*.23)-.5);
+    float faceLight=.5+.5*dot(normalWorld,normalize(vec3(-.84,.93,.36)));
+    vec3 limestone=mix(vec3(.24,.215,.242),vec3(.767,.63,.459),faceLight);
+    limestone*=.8+.28*shadow+.28*broad+.33*strata;
+    limestone+=vec3(.09,.085,.067)*smoothstep(.17,.28,strata+.54*broad);
+    limestone*=.85+.15*smoothstep(.0,.082,crack);
+    col=mix(col,limestone,exposure*(1.-smoothstep(600.,2200.,cameraPosition.y))*.9);
+  }
   vec3 current = vec3(.166,.251,.259)*(.92+.12*sun+.13*wash)*(.68+.32*shadow);
   return mix(col,current,river*.88);
 }
@@ -197,13 +213,6 @@ vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow
     float h=fbm(world.xz*.08);
     float veil=smoothstep(.57,.84,h+.07*fbm(world.xz*.26+3.));
     color=mix(color,vec3(.56,.64,.71),veil*.22);
-    float haze=smoothstep(105.,446.,distance(cameraPosition,world*meters))*(1.-smoothstep(230.,620.,cameraPosition.y));
-    color=mix(color,vec3(.674,.80,.85),.95*haze);
-    #ifdef REGIONAL
-      float aerial=1.-smoothstep(600.,4500.,cameraPosition.y);
-
-      color=mix(color,vec3(.61,.765,.83),aerial*.85);
-    #endif
     // The survey and continent share a physical coastline. Use the same
     // pigments inside the border strip so the separate UV grids never form
     // a visible rectangular edge, even from above.
@@ -215,9 +224,22 @@ vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow
         float slope=dot(n,normalize(vec3(-.84,.93,-.7)));
         vec3 dye=pow(max(base,vec3(.0001)),vec3(.4545));
         vec3 seam=mix(dye,vec3(.398,.484,.293),.72)*(.83+.23*slope+.21*(fbm(m*.004)-.45));
-        seam=mix(seam,vec3(.641,.797,.851),.96*(1.-smoothstep(280.,1350.,cameraPosition.y)));
+
         color=mix(color,seam,amount);
       }
+    }
+    if(extent.x>0.){
+      vec3 offsetM=(world-vec3(offset.x,0.,-offset.y))*meters-cameraPosition;
+      float span=length(offsetM.xz);
+      float gaze=1.-smoothstep(.24,.83,-normalize(offsetM).y);
+      float ground=gaze*(1.-smoothstep(290.,1950.,cameraPosition.y));
+      float ink=dot(color,vec3(.31,.53,.16));
+      float shelf=smoothstep(160.,480.,span)*ground;
+      vec3 cliff=vec3(.62,.95,1.16)*ink+vec3(.038,.044,.068);
+      color=mix(color,cliff,shelf*.91);
+      float bank=.153*smoothstep(134.,476.,span)+.39*smoothstep(382.,1050.,span);
+      color=mix(color,vec3(.335,.578,.722),bank*ground);
+      color=mix(color,vec3(.625,.789,.854),smoothstep(995.,2200.,span)*ground*.88);
     }
     gl_FragColor=vec4(color+.011*(hash(gl_FragCoord.xy)-.5),1.);
    }`,

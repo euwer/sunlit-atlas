@@ -16,6 +16,27 @@ export interface TrafficPath {
 
 const tau = 2 * Math.PI
 
+// Aircraft follow a circular track in the east/north plane. The derivative
+// of position and the longitudinal axis are identical, including at the seam.
+export function flightPose(
+  path: TrafficPath,
+  seconds: number,
+  phase: number,
+  transverse: boolean,
+  p: T.Vector3,
+) {
+  const [x, north, z] = path.center
+  const heading = (path.angle ?? 0) + phase * tau + (seconds * path.speed) / path.radius
+  const rollPhase = heading * 3 + phase
+  p.set(
+    x - path.radius * Math.sin(heading),
+    z + 0.016 * path.length * path.scale * Math.sin(rollPhase),
+    -north - path.radius * Math.cos(heading),
+  )
+  // Model bows point along -X for broadside meshes, -Z for lengthwise ones.
+  return heading + (transverse ? 0 : Math.PI * 0.5)
+}
+
 // Both halves are the same straight and semicircle, rotated half a turn.
 // Distance along the track gives a constant speed, even at the joins.
 function course(path: TrafficPath) {
@@ -236,7 +257,7 @@ export async function createTraffic(
 ): Promise<(seconds: number, camera: T.PerspectiveCamera) => void> {
   // The models are rigid. Preserve each part's authored transform (including
   // glTF quantization) and draw all visible copies of that part together.
-  type Part = { draw: T.InstancedMesh; local: T.Matrix4 }
+  type Part = { draw: T.InstancedMesh; local: T.Matrix4; axis?: T.Vector3; rate: number }
   const models = new Map<string, { parts: Part[]; transverse: boolean; radius: number }>()
   const draws: T.InstancedMesh[] = []
   const ids = [...new Set(paths.map((p) => p.model))]
@@ -261,7 +282,15 @@ export async function createTraffic(
       draw.count = 0
       scene.add(draw)
       draws.push(draw)
-      parts.push({ draw, local: part.matrixWorld })
+      // glTF mesh quantization can move the pivot away from the packed
+      // vertex origin. Spin in assembly space around the authored hub.
+      const pivot = part.userData.hub
+      const axis =
+        Array.isArray(pivot) && pivot.length === 3 && pivot.every(Number.isFinite)
+          ? new T.Vector3(pivot[0], pivot[2], -pivot[1])
+          : undefined
+      const rate = typeof part.userData.rpm === 'number' ? (part.userData.rpm * tau) / 60 : 0
+      parts.push({ draw, local: part.matrixWorld, axis, rate })
     })
     models.set(id, { parts, transverse: size.x > size.z, radius })
   })
@@ -269,6 +298,8 @@ export async function createTraffic(
   const shade = moored ? mooringShade(moored) : null
   if (shade) scene.add(shade)
   const matrix = new T.Matrix4()
+  const rotation = new T.Matrix4(),
+    hub = new T.Vector3()
   const foam = foamMaterial()
   const frustum = new T.Frustum()
   const clip = new T.Matrix4()
@@ -277,9 +308,7 @@ export async function createTraffic(
     const length = path.length * path.scale
     const model = models.get(path.model)!
     const makeWake = path.flight || !path.speed ? null : wakeFactory(length, path, route, foam)
-    // A broadside flight model may have its long axis along X. Preserve
-    // the authored yaw and let the wind carry it along that axis.
-    const bearing = (path.angle ?? 0) + (model.transverse ? Math.PI / 2 : 0)
+    const transverse = model.transverse
     return Array.from({ length: path.count }, (_, i) => {
       const hull = new T.Object3D()
       hull.scale.setScalar(path.scale)
@@ -297,7 +326,7 @@ export async function createTraffic(
         shade.setMatrixAt(shade.count++, matrix)
       }
       const seed = tau * phase + path.center[0] * 0.18 + path.center[1] * 0.09
-      return { path, route, length, hull, trail, phase, seed, bearing, bounds, parts: model.parts }
+      return { path, route, length, hull, trail, phase, seed, transverse, bounds, parts: model.parts }
     })
   })
   return (seconds, camera) => {
@@ -310,25 +339,17 @@ export async function createTraffic(
       camera.projectionMatrix.elements[5] *
       (typeof window === 'undefined' ? 1080 : window.innerHeight * window.devicePixelRatio)
     for (const draw of draws) draw.count = 0
-    for (const { path, route, length, hull, trail, phase, seed, bearing, bounds, parts } of fleet) {
+    for (const { path, route, length, hull, trail, phase, seed, transverse, bounds, parts } of fleet) {
       const t = seconds + seed
       const p = hull.position
       const distance = phase * route.lap + seconds * path.speed
       if (path.flight) {
-        const [x, y, z] = path.center
-        const angle = path.angle ?? 0
-        const drift = seed + (seconds * path.speed) / Math.max(1, path.radius)
-        const along = path.radius * Math.sin(drift)
-        const across = path.radius * 0.28 * Math.cos(drift)
-        p.set(
-          x - along * Math.sin(bearing) + across * Math.cos(bearing),
-          z + length * 0.022 * Math.sin(0.42 * t),
-          -y - along * Math.cos(bearing) - across * Math.sin(bearing),
-        )
+        const heading = flightPose(path, seconds, phase, transverse, p)
+        const bank = Math.min(0.085, Math.atan((path.speed * path.speed) / (9.81 * path.radius)))
         hull.rotation.set(
-          0.016 * Math.cos(0.42 * t),
-          angle + 0.06 * Math.sin(0.24 * t),
-          0.023 * Math.sin(0.33 * t),
+          transverse ? bank : 0.012 * Math.cos(0.42 * t),
+          heading,
+          transverse ? 0.012 * Math.cos(0.42 * t) : bank,
           'YXZ',
         )
       } else {
@@ -349,8 +370,14 @@ export async function createTraffic(
       const visible = length * focal > 0.5 * camera.position.distanceTo(p)
       if (visible && frustum.intersectsSphere(bounds)) {
         hull.updateMatrix()
-        for (const { draw, local } of parts) {
-          draw.setMatrixAt(draw.count++, matrix.multiplyMatrices(hull.matrix, local))
+        for (const { draw, local, axis, rate } of parts) {
+          matrix.copy(hull.matrix)
+          if (axis && rate) {
+            rotation.makeRotationX(seconds * rate)
+            hub.copy(axis).applyMatrix4(rotation).negate().add(axis)
+            matrix.multiply(rotation.setPosition(hub))
+          }
+          draw.setMatrixAt(draw.count++, matrix.multiply(local))
         }
       }
       if (trail) {

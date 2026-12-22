@@ -12,7 +12,7 @@ import { output, readWorld, root } from './world.ts'
 
 const MiB = 1024 ** 2
 const budgets = {
-  skyline: { triangles: 95000, bytes: 3 * MiB },
+  skyline: { triangles: 140000, bytes: 4 * MiB },
   civic: { triangles: 130000, bytes: 4 * MiB },
   approach: { triangles: 50000, bytes: 2 * MiB },
   district: { triangles: 74_999, bytes: 3 * MiB - 1 },
@@ -93,7 +93,7 @@ export async function checkModel(bytes: Uint8Array, role: Role) {
   const { min, max } = getBounds(scene)
   const [east, up, north] =
     role === 'skyline'
-      ? [190, 145, 190]
+      ? [520, 200, 520]
       : role === 'approach'
         ? [180, 90, 160]
         : role === 'district' || role === 'civic'

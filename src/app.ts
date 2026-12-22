@@ -43,7 +43,7 @@ async function start() {
     pack?.world ?? (await fetch('/world.json').then((r) => r.json()))
   const root = get('#atlas')
   root.innerHTML = `
- <canvas id="view" role="application" aria-label="3D map. Arrow keys move, plus and minus zoom, Home resets." tabindex="0"></canvas>
+ <canvas id="view" role="application" aria-label="3D map. Drag to pan, right-drag to rotate and tilt. Arrow keys move, plus and minus zoom, Home resets." tabindex="0"></canvas>
  <div id="shade"></div><nav id="pins" aria-label="Map locations"></nav>
  <header>
    <button id="brand" aria-label="Reset camera"><img src="${pack?.sun || '/sun.svg'}" alt="" width="58" height="58"><span>Sunlit Atlas<small>${e(w.title)}</small></span></button>
@@ -221,8 +221,8 @@ async function start() {
       'Field guide',
       `<article><h1>Sunlit Atlas</h1>
    <p class="lead">${w.places.length} entries in ${e(w.title)}. ${w.places.filter((p) => p.point).length} have map positions. You can find every entry in the index.</p>
-   <h2>Exploring</h2><p>Drag to pan. Pinch, scroll or double-click to zoom. Select a name to read its story. Inside a district, drag to orbit and use two fingers or Shift and drag to pan.</p>
-   <p>Use arrow keys to pan, + and − to zoom, Home to reset, / to search and Escape to go back. In a district, Q and E rotate.</p>
+   <h2>Exploring</h2><p>Drag with the left mouse button to pan. Hold the right button and drag sideways to rotate or vertically to tilt at any distance. On a touchscreen, drag to orbit in a district and use two fingers to pan. Pinch, scroll or double-click to zoom. Select a name to read its story.</p>
+   <p>Use arrow keys to pan, + and − to zoom, Home to reset, / to search and Escape to go back. Q and E rotate the view.</p>
    <p><a href="${e(location.pathname)}?read=1">Open the text edition ${icon('next')}</a></p>
    <h2>Credits and terms</h2>${credits(w)}</article>`,
     )
@@ -293,14 +293,27 @@ async function start() {
   function views(district: District, p: Place) {
     visit.innerHTML = `${button('left', 'Rotate left', 'left')}<label for="stop">Viewpoint</label><select id="stop" aria-label="District viewpoint"><option value="">${e(p.name)}</option>${district.stops.map((s, i) => `<option value="${i}">${e(s.name)}</option>`).join('')}</select>${button('right', 'Rotate right', 'right')}`
 
-    get<HTMLSelectElement>('#stop').onchange = (ev) => {
-      const value = (ev.currentTarget as HTMLSelectElement).value
-      if (!value) {
-        void viewer?.setDistrict(district)
-        return
-      }
-      const [x, y, z] = district!.stops[Number(value)].point
+    const select = get<HTMLSelectElement>('#stop')
+    const names = district.stops.map((s) =>
+      s.name
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, '-')
+        .replace(/^-|-$/g, ''),
+    )
+    const showStop = (i: number) => {
+      select.value = String(i)
+      const [x, y, z] = district.stops[i].point
       viewer?.focus([x, y], 2.65, z)
+    }
+    const here = currentURL()
+    const requested = names.indexOf(here.searchParams.get('view') ?? '')
+    if (w.survey && requested >= 0 && here.pathname === route(p)) showStop(requested)
+    select.onchange = () => {
+      const i = select.value === '' ? -1 : Number(select.value)
+      if (i < 0) void viewer?.setDistrict(district)
+      else showStop(i)
+      if (w.survey)
+        navigateTo(route(p) + '?visit=1' + (i < 0 ? '' : '&view=' + encodeURIComponent(names[i])))
     }
   }
   function syncCamera(id: string) {
@@ -432,7 +445,7 @@ async function start() {
       ArrowUp: () => viewer?.shift(0, 74),
       ArrowDown: () => viewer?.shift(0, -74),
     }
-    if (district) {
+    if (district || w.survey) {
       keys.q = actions.left
       keys.e = actions.right
     }
