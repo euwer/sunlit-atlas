@@ -77,6 +77,18 @@ export const book = z
         id,
         description: label,
         base: z.number().optional(),
+        clearance: z
+          .object({
+            step: z.number().positive(),
+            columns: z.number().int().min(2),
+            heights: z.array(z.number().finite()).min(4).max(262144),
+          })
+          .strict()
+          .refine(
+            (c) => c.heights.length % c.columns === 0 && c.heights.length >= 2 * c.columns,
+            'Incomplete camera clearance rows',
+          )
+          .optional(),
         siteOffset: z.tuple([z.number(), z.number()]).optional(),
         hollow: z
           .strictObject({

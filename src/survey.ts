@@ -6,7 +6,7 @@ import { createBasin, paintArchitecture, artSheet, finishSheet, tideClock } from
 import { makeBackdrop } from './backdrop.ts'
 import { makeGlaze } from './glaze.ts'
 import { paintLand } from './materials.ts'
-import { clamp, minimumPitch, passageReach, surveyDensity } from './camera.ts'
+import { clamp, minimumPitch, passageReach, roofHeight, surveyDensity } from './camera.ts'
 import type { World, Point, District } from './schema.ts'
 import type { Overlay } from './viewer.ts'
 
@@ -106,6 +106,7 @@ export async function makeSurvey(
     target = home()
   let tracking: TrafficPath | undefined
   let bookmark: Site | undefined
+  let stopYaw = 0
   const trackedPoint = new T.Vector3()
   let flight: { from: Orbit; start: number; duration: number } | undefined
   let frame = 0,
@@ -481,6 +482,19 @@ export async function makeSurvey(
       camera.position.z = -y + (camera.position.z + y) * constrained
       camera.position.y -= Math.sin(tilt) * r * (1 - constrained) * (1 - climb)
     }
+    // Preserve the eye of a framed stop until the user actually orbits.
+    // The survey envelope clears nearby roofs without steepening every view.
+    const host = bookmark ?? intent
+    if (!cellar && host?.d.clearance && !tracking) {
+      const floor = roofHeight(
+        host.d.clearance,
+        camera.position.x - host.x,
+        -camera.position.z - host.y,
+      )
+      const delta = Math.abs(Math.atan2(Math.sin(yaw - stopYaw), Math.cos(yaw - stopYaw)))
+      const freedom = bookmark ? smooth(delta, 0.035, 0.39) : 1
+      if (floor > camera.position.y) camera.position.y = mix(camera.position.y, floor, freedom)
+    }
     camera.lookAt(x, z, -y)
     camera.updateMatrixWorld()
     if (!active && zoom > 0.056 && zoom < 0.42 && width > 720) loadRegion?.()
@@ -686,6 +700,7 @@ export async function makeSurvey(
     if (intent && zoomLevel === 2.65) {
       const stop = intent.d.stops.find((s) => s.point[0] === x && s.point[1] === y && s.point[2] === z)
       bookmark = intent
+      stopYaw = stop?.camera?.[2] ?? 0
       tracking = stop?.track ? w.traffic?.find((t) => t.flight && t.model === stop.track) : undefined
       const [radius, tilt, yaw] = stop?.camera ?? [50, 0.39, x > 0 ? -0.3 : 0.27]
       target = {

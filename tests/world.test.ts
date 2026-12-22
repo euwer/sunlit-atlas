@@ -2,7 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { matches, escape, article } from '../src/content.ts'
 import { book, place } from '../src/schema.ts'
-import { home, pan, zoomAt, minimumPitch, passageReach, surveyDensity } from '../src/camera.ts'
+import {
+  home,
+  pan,
+  zoomAt,
+  minimumPitch,
+  passageReach,
+  roofHeight,
+  surveyDensity,
+} from '../src/camera.ts'
 import { readWorld } from '../scripts/world.ts'
 
 const world = readWorld()
@@ -100,4 +108,14 @@ test('street orbit follows the view ray inside a narrow passage in every directi
     assert(Math.abs(-1 + dx * reach) <= 4.351)
     assert(4 + dy * reach >= -34.001 && 4 + dy * reach <= 24.001)
   }
+})
+
+test('roof clearance follows the physical anchor with a continuous edge', () => {
+  const grid = { columns: 15, step: 3, heights: Array.from({ length: 225 }, (_, i) => i) }
+  assert.equal(roofHeight(grid, 0, 0), 112)
+  assert.equal(roofHeight(grid, 1.5, 1.5), 120)
+  assert.equal(roofHeight(grid, 0, -3), 97)
+  assert.equal(roofHeight(grid, 21, 0), 0)
+  assert.equal(roofHeight(grid, 1200, 0), 0)
+  assert(roofHeight(grid, 18, 0) > 0 && roofHeight(grid, 18, 0) < roofHeight(grid, 15, 0))
 })

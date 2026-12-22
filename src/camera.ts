@@ -110,3 +110,20 @@ export function passageReach(
   }
   return Math.min(limit(x, offsetX, -halfWidth, halfWidth), limit(y, offsetY, -south, north))
 }
+
+/** Interpolate surveyed eye clearances. Rows run from south to north
+ * around the physical anchor. Heights are metres above the sea datum.
+ */
+export function roofHeight(grid: NonNullable<District['clearance']>, east: number, north: number) {
+  const { step, columns, heights } = grid
+  const rows = heights.length / columns
+  const u = east / step + (columns - 1) / 2
+  const v = north / step + (rows - 1) / 2
+  if (u < 0 || v < 0 || u > columns - 1 || v > rows - 1) return 0
+  const i = Math.min(Math.floor(u), columns - 2),
+    j = Math.min(Math.floor(v), rows - 2)
+  const at = (index: number) => heights[index] + (u - i) * (heights[index + 1] - heights[index])
+  const base = j * columns + i
+  const edge = clamp(Math.min(u, v, columns - 1 - u, rows - 1 - v) / 5, 0, 1)
+  return (at(base) * (1 - v + j) + at(base + columns) * (v - j)) * edge * edge * (3 - 2 * edge)
+}
