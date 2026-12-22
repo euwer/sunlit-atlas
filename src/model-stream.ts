@@ -45,7 +45,10 @@ export function modelStore<T>(read: (id: string, priority: RequestPriority) => P
     })
     return task
   }
-  return Object.assign(load, { promote: (id: string) => entries.get(id)?.promote() })
+  return Object.assign(load, {
+    promote: (id: string) => entries.get(id)?.promote(),
+    release: (id: string) => entries.delete(id),
+  })
 }
 
 export function modelURL(id: string, revisions?: Record<string, string>) {

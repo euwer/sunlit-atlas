@@ -1,3 +1,5 @@
+import { makeLod } from './lod.ts'
+import type { ModelLods } from '../src/refinement.ts'
 import { loadGuide } from './guide.ts'
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
@@ -20,6 +22,9 @@ const modelRevisions: Record<string, string> = {}
 const copy = (from: string, to: string) => {
   const dest = join(output, to)
   copyFileSync(from, dest)
+  packMesh(dest, to)
+}
+function packMesh(dest: string, to: string) {
   if (w.survey && to.endsWith('.glb')) {
     const bytes = readFileSync(dest)
     const revision = createHash('sha256').update(bytes).digest('hex').slice(0, 24)
@@ -58,6 +63,23 @@ for (const file of [
   'biomes.webp',
 ])
   if (existsSync(join(root, 'assets', file))) copy(join(root, 'assets', file), 'assets/' + file)
+// Write the lightweight meshes only into the web build. The offline
+// package embeds the full originals, never another copy of each layer.
+const modelLods: ModelLods = {}
+if (w.survey?.continent) {
+  const ids = new Set(
+    w.districts.flatMap((d) => [d.id, ...(d.extensions || []), ...(d.approach ? [d.approach] : [])]),
+  )
+  for (const id of ids) {
+    const preview = 'lod-' + id
+    if (Object.hasOwn(modelRevisions, preview)) throw Error('Reserved preview name: ' + preview)
+    const file = 'assets/' + preview + '.glb'
+    const path = join(output, file)
+    const { bounds } = await makeLod(join(root, 'assets', id + '.glb'), path)
+    packMesh(path, file)
+    modelLods[id] = { preview, ...bounds }
+  }
+}
 put(
   'style.css',
   ['style', 'chapters', 'rail', 'type', 'cover', 'guide']
@@ -86,6 +108,7 @@ put(
   'world.json',
   JSON.stringify({
     ...w,
+    modelLods: w.survey?.continent ? modelLods : undefined,
     modelRevisions: w.survey ? modelRevisions : undefined,
     guide,
     finishes: existsSync(join(root, 'assets', 'finish.webp')),
@@ -94,7 +117,8 @@ put(
     extras: ['landmarks', 'groves'].filter((name) => existsSync(join(root, 'assets', name + '.glb'))),
   }),
 )
-await build({
+const result = await build({
+  metafile: true,
   entryPoints: ['src/app.ts'],
   outdir: output,
   format: 'esm',
@@ -104,6 +128,16 @@ await build({
   minify: true,
   legalComments: 'inline',
 })
+// Discover the renderer and world in parallel with the interface. Use the
+// bundler's actual hashed filenames and match fetch's CORS mode for reuse.
+const scenePreload = w.survey
+  ? [
+      '<link rel="preload" href="/world.json" as="fetch" crossorigin>',
+      ...Object.entries(result.metafile.outputs)
+        .filter(([file]) => file.endsWith('.js') && !file.endsWith('/app.js'))
+        .map(([file]) => '<link rel="modulepreload" href="/' + file.split('/').pop() + '">'),
+    ].join('')
+  : ''
 function page(p?: Place) {
   const path = p ? route(p) : '/'
   const region = p && guide?.regions[p.id]
@@ -135,7 +169,7 @@ function page(p?: Place) {
 <meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(summary)}">
 <meta name="theme-color" content="#081b24">${w.private ? '<meta name="robots" content="noindex,nofollow">' : '<link rel="canonical" href="' + e(base + path) + '">'}
 <link rel="icon" href="/sun.svg"><link rel="preload" href="/display.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/text.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/style.css">${preload}<script type="module" src="/app.js"></script></head>
+<link rel="stylesheet" href="/style.css">${scenePreload}${preload}<script type="module" src="/app.js"></script></head>
 <body><main id="reading"><nav><a href="/">Sunlit Atlas · ${e(w.title)}</a> · <a href="#index">Place index</a> · <a href="${e(w.source)}">Source ${icon('out')}</a></nav>
 ${p ? article(w, p, false) : `<h1>${e(w.title)}</h1><p>${e(summary)}</p>`}
 <h2 id="index">Place index</h2>${list(w.places)}<footer>${credits(w)}</footer></main>

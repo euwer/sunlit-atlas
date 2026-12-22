@@ -53,8 +53,12 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      float distant=smoothstep(130.,328.,range);
      vec3 origin=vec3((coord*2.-1.)/focal,-1.)*range;
      vec3 ray=reflect(normalize(origin),up);
+     // At water level the opposite wall is much farther down the ray
+     // than a boat hull. Stretch the later samples, keeping the near ones
+     // and the tap count. Wave slopes break up the vertical reflections.
+     float grazing=1.-smoothstep(.16,.68,abs(dot(ray,up)));
      float reach=.24;
-     vec2 scatter=vec2(ripple-.405,ripple-.432)*.048;
+     vec2 scatter=vec2(ripple-.405,ripple-.432)*vec2(.048,.048+.128*grazing);
      for(int i=0;i<11;i++){
        vec3 q=origin+ray*reach;
        vec2 uv=.5-.5*q.xy*focal/q.z+scatter*min(1.,.52*reach);
@@ -63,7 +67,7 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
        if(gap>0. && gap<.42*reach+.29){
           vec4 hit=textureLod(sceneColor,uv,1.);
           if(hit.a>.82){
-            float strength=(.48-.31*abs(dot(ray,up)))*(1.-smoothstep(6.,58.,reach));
+            float strength=(.48-.31*abs(dot(ray,up)))*(1.-smoothstep(6.,58.+126.*grazing,reach));
             strength*=smoothstep(.82,.98,hit.a)*(1.-smoothstep(.23,.48,gap/(reach+.64)));
             float foam=(1.-smoothstep(.2,1.79,reach))*smoothstep(.36,.525,ripple);
             vec3 tint=hit.rgb*vec3(.69,.86,.96)+vec3(.004,.032,.048);
@@ -72,7 +76,7 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
             break;
           }
        }
-       reach=reach*1.638+.09;
+       reach=reach*(1.638+.231*grazing)+.09;
      }
      return col;
    }

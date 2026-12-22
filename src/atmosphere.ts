@@ -649,11 +649,13 @@ void main(){
  }
  #endif
  vec3 ray=normalize(world-cameraPosition);
- // Project distant offshore brushwork onto one sea datum to meet cleanly
- // across the change in level. Near piers and wakes, keep the exact world UV.
- float coast=max(smoothstep(lockWidth,lockWidth*1.65,abs(world.x)),
-                 smoothstep(185.,465.,cameraPosition.y));
- float shift=world.y*coast/max(.012,-ray.y);
+ // At boat height each basin needs its own physical surface coordinates.
+ // Projecting the upper pool onto the lower sea at a grazing angle makes
+ // near waves slide with the camera and folds the pattern at the lock.
+ // Only the distant chart uses a single sea datum across both pools.
+ float chartBlend=smoothstep(185.,465.,cameraPosition.y);
+ float coast=max(smoothstep(lockWidth,lockWidth*1.65,abs(world.x)),chartBlend);
+ float shift=world.y*chartBlend/max(.012,-ray.y);
  vec2 p=world.xz+ray.xz*shift;
  float d=distance(world,cameraPosition)+shift;
  float overhead=birdseye();
@@ -667,9 +669,16 @@ void main(){
     gl_FragColor=vec4(mix(chartWater(p),horizon,limit),1.);return;
  }
  vec2 current=vec2(.14*time,.65*time);
+ float pool=smoothstep(height-.6,height,world.y);
  float h=brush((p-current)*.105);
- float chop=brush((p-current*.37)*vec2(1.61,8.6)+h*2.7);
- float wave=brush((p-current*.69)*vec2(.41,2.1)+h*1.7+sin(time*.88+p.x*.54)*.28);
+ // Intersect two wave trains in the upper sound. The long direction of
+ // either field alone would form parallel streaks along the shipping lane.
+ vec2 swell=mat2(.85,.527,-.527,.85)*(p-current*.69);
+ vec2 breeze=mat2(.92,-.392,.392,.92)*(p-current*.37);
+ vec2 ribs=mix((p-current*.37)*vec2(1.61,8.6),breeze*vec2(4.79,1.76),pool);
+ vec2 rolls=mix((p-current*.69)*vec2(.41,2.1),swell*vec2(1.47,.53),pool);
+ float chop=brush(ribs+h*2.7);
+ float wave=brush(rolls+h*1.7+sin(time*.88+p.x*.54)*.28);
  // At a shallow angle a wave covers many pixels across the channel.
  // Break long specular streaks into short facets where boats pass the quay.
  if(d<93.){
@@ -685,20 +694,22 @@ void main(){
  vec2 local=p+vec2(0.,divide);
  float extent=length(local*vec2(1.,.345));
  float bay=smoothstep(137.,363.,extent);
- float upper=mix(smoothstep(height-.6,height,world.y),
+ float upper=mix(pool,
                  smoothstep(-160.,210.,-local.y),coast);
  upper=mix(upper,.743,bay);
  float facing=pow(1.-clamp(-ray.y,0.,1.),2.);
  float line=smoothstep(.51,.69,wave*.69+chop*.31);
  vec3 deep=mix(vec3(.045,.157,.197),vec3(.147,.407,.46),h);
- vec3 shallow=mix(vec3(.177,.367,.454),vec3(.55,.704,.775),facing+.14*wave);
+ vec3 shallow=mix(vec3(.078,.291,.361),vec3(.418,.658,.736),facing);
+ shallow+=vec3(.086,.145,.154)*(h-.44);
  vec3 col=mix(deep,shallow,upper);
  col+=vec3(.32,.44,.49)*(.42*(wave-.45)+.25*(chop-.47)+.25*line);
  col*=.52+.48*lightness;
  // Grazing light leaves broken, bright facets in the current. Keep the
  // reflections legible at long range by growing the facets with distance.
  float stretch=1./(1.+.006*mix(max(0.,-local.y),extent,bay));
- vec2 ripples=(local-current*.44)*vec2(1.36,mix(7.6,2.4,upper))*stretch;
+ vec2 ripples=mix((local-current*.44)*vec2(1.36,7.6)*stretch,
+                   breeze*vec2(2.93,1.14)+vec2(wave,1.63*chop),pool);
  float flash=wash(ripples+h+sin(time*.92+p.x*.2)*.24)+.31*(chop-.5)+.28*(wave-.5);
  flash+=.82*upper*(wash(ripples*vec2(.79,.43)+12.)-.5);
  // Grow the highlight transition with the pixel footprint. Small wave
@@ -722,13 +733,29 @@ void main(){
  float gleam=pow(catchLight,15.)*(1.-upper)*(1.-bay)*(.18+.82*lightness);
  float sparkle=smoothstep(.617-spread,.834+spread,flash);
  col+=vec3(.984,.963,.852)*gleam*(.078+.136*facing+.665*sparkle);
+ // Shallow sky reflections break into cool troughs and warm facets on
+ // the upper channel. Reuse its wave field so the highlights travel with
+ // the crests and disappear as the mip chain filters them at the horizon.
+ float skim=pool*(1.-smoothstep(.12,.77,-ray.y))*(1.-smoothstep(76.,235.,cameraPosition.y));
+ // Keep the sparkle in irregular pools of light, separated by open water.
+ float lit=smoothstep(.31,.77,h+wind*.78);
+ float facet=smoothstep(.63-spread,.89+spread,flash)*smoothstep(.36,.67,wave);
+ facet*=.32+.68*lit;
+ col+=skim*(vec3(.089,.118,.165)*(wave-.63)
+            +vec3(.321,.307,.248)*facet*(.26+.74*lightness));
  col=mix(col,vec3(.768,.874,.829),surf*smoothstep(.296,.70,chop+.16*wave));
- // The same surface recedes into a cool offshore wash from above. Only
- // shallow rays approach the horizon, regardless of the camera's altitude.
+ // The red channel stores the square root of the local shore distance.
+ // Use the same sample for chart shoals and for the lee of the cliffs.
+ vec2 atlasUV=vec2(.5,.5)+p/vec2(200.,-110.)/meters;
+ vec2 edge=abs(atlasUV-.5);
+ float depth=mix(texture2D(field,atlasUV).r,1.,smoothstep(.42,.50,max(edge.x,edge.y)));
+ float bank=depth*depth*16.*meters;
+ float margin=pool*(1.-overhead)*(1.-smoothstep(220.,470.,d));
+ float shelter=margin*(1.-smoothstep(0.,13.+8.*h,bank));
+ col=mix(col,vec3(.039,.162,.178)+.09*(h-.45),.51*shelter);
+ float foam=(1.-smoothstep(.8,2.9,bank))*smoothstep(.49,.74,chop+.26*(wave-.45));
+ col+=vec3(.194,.308,.304)*foam*margin;
  if(overhead>0.){
-   vec2 atlasUV=vec2(.5,.5)+p/vec2(200.,-110.)/meters;
-   vec2 edge=abs(atlasUV-.5);
-   float depth=mix(texture2D(field,atlasUV).r,1.,smoothstep(.42,.50,max(edge.x,edge.y)));
    float shoal=exp(-19.*depth*depth)*(.79+.35*h);
    col=mix(col,offshore(p,lightness)+shoal*vec3(.079,.142,.159),overhead);
  }
