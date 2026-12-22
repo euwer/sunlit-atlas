@@ -95,9 +95,10 @@ export function applyDolly(
   const { ref, distance, depth, ray } = pick
   const k = ref.zoom / view.zoom
   const rotation = Math.hypot(view.yaw - ref.yaw, view.tilt - ref.tilt)
-  // Pulling back from a confined street must lift the eye above its rim.
-  // Resume the normal orbit progressively when turning around a corner.
-  const blend = (1 - smooth(rotation, 0.05, 1.25)) * smooth(view.zoom, 1.35, Math.min(ref.zoom, 2.4))
+  // When turning, resume the safe orbit arm around the *new* focus.
+  // Returning the pivot itself would slide the city sideways on right drag.
+  const turn = smooth(rotation, 0.05, 1.25)
+  const blend = smooth(view.zoom, 1.35, Math.min(ref.zoom, 2.4))
   const escape = street && distance < 48 ? smooth(k, 1.2, 2.4) : smooth(k, 1.45, 3.8)
   const weight = (1 - escape) * blend
   if (weight > 0) {
@@ -124,12 +125,13 @@ export function applyDolly(
     const span = distance * k
     const pitch = clamp(pick.pitch + view.tilt - ref.tilt, -1.45, 1.54)
     const horizontal = span * Math.cos(pitch)
-    const position = new T.Vector3(
-      pivot.x + horizontal * Math.sin(view.yaw),
-      pivot.y + span * Math.sin(pitch),
-      pivot.z + horizontal * Math.cos(view.yaw),
+    const arm = new T.Vector3(
+      horizontal * Math.sin(view.yaw),
+      span * Math.sin(pitch),
+      horizontal * Math.cos(view.yaw),
     )
-    eye.lerp(position, weight)
+    if (turn > 0) arm.lerp(eye.clone().sub(aim), turn)
+    eye.lerp(arm.add(pivot), weight)
     aim.lerp(pivot, weight)
   }
   // Beyond the initial pose the safety orbit can alter the effective pitch.
@@ -148,7 +150,7 @@ export function applyDolly(
     const adjust = right
       .multiplyScalar(offset.dot(right) - pick.u * z)
       .addScaledVector(up, offset.dot(up) - pick.v * z)
-    eye.addScaledVector(adjust, blend)
-    aim.addScaledVector(adjust, blend)
+    eye.addScaledVector(adjust, blend * (1 - turn))
+    aim.addScaledVector(adjust, blend * (1 - turn))
   }
 }

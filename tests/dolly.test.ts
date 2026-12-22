@@ -143,3 +143,20 @@ test('a street pullback stays inside the wall while still following the same ray
   assert(bounds.expandByScalar(0.0001).containsPoint(camera.position))
   assert(camera.position.distanceTo(pick.eye) > 0.5)
 })
+
+test('rotating after cursor zoom keeps the new focus instead of resetting to the district center', () => {
+  const { camera, aim, view, position } = setup(0.365, 93, 0.657)
+  const pick = pickDolly(camera, aim, view, -163, -21, width, height, () => 108)
+  const closer = { ...view, zoom: view.zoom * 3 }
+  const pivot = aim.clone()
+  applyDolly(pick, closer, camera.position, pivot, true)
+  assert(pivot.distanceTo(aim) > 10)
+  for (const angle of [0.15, 0.6, 1.5, 2.7, 4.6]) {
+    const rotated = { ...closer, yaw: closer.yaw + angle }
+    const current = aim.clone()
+    const eye = position(rotated)
+    applyDolly(pick, rotated, eye, current, true)
+    assert(current.distanceTo(pivot) < 1e-8)
+    assert(eye.distanceTo(current) > 10)
+  }
+})
