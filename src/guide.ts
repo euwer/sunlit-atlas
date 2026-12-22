@@ -21,7 +21,14 @@ type Chapter = {
   slides: Illustration[]
   view?: string
 }
-type Champion = { id: string; name: string; title: string; image: string; source: string }
+type Champion = {
+  id: string
+  name: string
+  title: string
+  image: string
+  source: string
+  position?: number
+}
 type Region = {
   id: string
   name: string
@@ -29,7 +36,7 @@ type Region = {
   image: string
   subtitle?: string
   facts: { label: string; description: string }[]
-  champions: { id: string; name: string; title: string; image: string; source: string }[]
+  champions: Champion[]
   sections: Chapter[]
 }
 export type Guide = {
@@ -40,10 +47,11 @@ export type Guide = {
   credit?: string
 }
 
-function image(path: string, desc = '', urgent = false) {
+function image(path: string, desc = '', urgent = false, position?: number) {
   const url = '/assets/guide/' + path
   const source = window.atlasPack?.assets[url] || url
-  return `<img alt="${e(desc)}" src="${e(source)}" loading="${urgent ? 'eager' : 'lazy'}" decoding="async">`
+  const crop = position === undefined ? '' : ` style="object-position:${position}% center"`
+  return `<img${crop} alt="${e(desc)}" src="${e(source)}" loading="${urgent ? 'eager' : 'lazy'}" decoding="async"${urgent ? ' fetchpriority="high"' : ''}>`
 }
 function external(url: string, title: string) {
   return `<a class="source-link" href="${e(url)}" target="_blank" rel="noopener noreferrer">${e(title)} ${icon('out')}</a>`
@@ -79,7 +87,7 @@ export function regionalArticle(w: World, p: Place, guide: Guide) {
   const chapters = r.sections
     .map(
       (s, i) =>
-        `<button class="feature-plate" data-chapter="${i}">${image(s.image)}<span><strong>${e(s.title)}</strong><small>${e(s.subtitle)}</small></span>${icon('next')}</button>`,
+        `<button class="feature-plate" data-chapter="${i}">${image(s.image, '', i < 2)}<span><strong>${e(s.title)}</strong><small>${e(s.subtitle)}</small></span>${icon('next')}</button>`,
     )
     .join('')
   const explore = district || linked
@@ -97,7 +105,7 @@ export function regionalArticle(w: World, p: Place, guide: Guide) {
   return `<article class="guide-book">
    <div class="guide-head">${image(r.image, '', true)}
      <div class="region-sign"><span>${crest}</span><div><h1>${e(r.name)}</h1><small>${e(subtitle)}</small></div></div>
-     ${r.champions.length ? `<nav class="champions" aria-label="Champions of ${e(r.name)}">${r.champions.map((c) => `<a href="${e(c.source)}" target="_blank" rel="noopener noreferrer" aria-label="${e(c.name)}" title="${e(c.name)} · ${e(c.title)}">${image(c.image, c.name, true)}</a>`).join('')}</nav>` : ''}
+     ${r.champions.length ? `<nav class="champions" aria-label="Champions of ${e(r.name)}">${r.champions.map((c) => `<a href="${e(c.source)}" target="_blank" rel="noopener noreferrer" aria-label="${e(c.name)}" title="${e(c.name)} · ${e(c.title)}">${image(c.image, c.name, true, c.position)}</a>`).join('')}</nav>` : ''}
    </div>
    <div class="guide-inset">
    ${facts.length ? `<dl class="facts">${facts.map((f) => `<div><dt>${e(f.label)}</dt><dd>${e(f.description)}</dd></div>`).join('')}</dl>` : ''}
@@ -208,7 +216,7 @@ export function championIndex(guide: Guide, term: string) {
   const cards = heroes
     .map(
       (c) =>
-        `<a class="portrait-row" target="_blank" rel="noopener noreferrer" href="${e(c.source)}">${image(c.image, '')}<div><strong>${e(c.name)}</strong><small>${e(c.title)}</small></div>${icon('out')}</a>`,
+        `<a class="portrait-row" target="_blank" rel="noopener noreferrer" href="${e(c.source)}">${image(c.image, '', false, c.position)}<div><strong>${e(c.name)}</strong><small>${e(c.title)}</small></div>${icon('out')}</a>`,
     )
     .join('')
   return { count: heroes.length, html: cards || '<p>No champions found.</p>' }

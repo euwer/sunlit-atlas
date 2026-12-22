@@ -390,6 +390,8 @@
   color: #f5e9d0;
 }
 .portrait-row img {
+  object-fit: cover;
+  flex-shrink: 0;
   width: 46px;
   aspect-ratio: 1;
   border: 1px solid #896d42;

@@ -1,4 +1,5 @@
 import { loadGuide } from './guide.ts'
+import { firstPanelImages } from '../src/guide-cache.ts'
 import { fonts } from './fonts.ts'
 import { build } from 'esbuild'
 import { icon } from '../src/icons.ts'
@@ -66,11 +67,12 @@ put(
     .join('\n\n'),
 )
 fonts(output)
+const guide = await loadGuide()
 put(
   'world.json',
   JSON.stringify({
     ...w,
-    guide: loadGuide(),
+    guide,
     finishes: existsSync(join(root, 'assets', 'finish.webp')),
     biomes: existsSync(join(root, 'assets', 'biomes.webp')),
     pigment: existsSync(join(root, 'assets', 'pigment.webp')),
@@ -89,6 +91,18 @@ await build({
 })
 function page(p?: Place) {
   const path = p ? route(p) : '/'
+  const region = p && guide?.regions[p.id]
+  // Let the browser discover the requested panel in parallel with the map.
+  // District permalinks can also go straight to 3D without opening a panel.
+  const preload =
+    region && !w.districts.some((d) => d.id === p?.id)
+      ? firstPanelImages(region)
+          .map(
+            (image) =>
+              `<link rel="preload" as="image" href="/assets/guide/${e(image)}" fetchpriority="high">`,
+          )
+          .join('')
+      : ''
   const title = (p ? p.name + ' · ' : '') + w.title + ' · Sunlit Atlas'
   const summary =
     p?.summary ||
@@ -106,7 +120,7 @@ function page(p?: Place) {
 <meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(summary)}">
 <meta name="theme-color" content="#081b24">${w.private ? '<meta name="robots" content="noindex,nofollow">' : '<link rel="canonical" href="' + e(base + path) + '">'}
 <link rel="icon" href="/sun.svg"><link rel="preload" href="/display.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/text.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<link rel="stylesheet" href="/style.css">${preload}<script type="module" src="/app.js"></script></head>
 <body><main id="reading"><nav><a href="/">Sunlit Atlas · ${e(w.title)}</a> · <a href="#index">Place index</a> · <a href="${e(w.source)}">Source ${icon('out')}</a></nav>
 ${p ? article(w, p, false) : `<h1>${e(w.title)}</h1><p>${e(summary)}</p>`}
 <h2 id="index">Place index</h2>${list(w.places)}<footer>${credits(w)}</footer></main>

@@ -210,7 +210,7 @@ export async function makeSurvey(
       ...(site.d.approach ? [model(site.d.approach, site)] : []),
       ...(site.d.extensions || []).map((id) => model(id, site)),
     ])
-  const deferCity = !!atlas && location.pathname === '/' && !location.search && !location.hash
+  const deferCity = !!atlas && !window.atlasPack && !new URLSearchParams(location.search).has('visit')
   const stations = deferCity ? null : loadArchitecture()
   const landscape = Promise.all([
     asset('relief'),
@@ -303,6 +303,12 @@ export async function makeSurvey(
     await Promise.all(jobs)
     renderer.shadowMap.needsUpdate = true
     sceneUpdate()
+  }
+  // Keep the architecture and traffic off the network while a visitor
+  // reads a distant region. A visit link still starts with the entire city.
+  let city: Promise<void> | undefined
+  function streamCity() {
+    return (city ??= populate())
   }
   if (pigment) pigment.anisotropy = 2
   function terrain(g: T.Group) {
@@ -534,6 +540,7 @@ export async function makeSurvey(
     // The dense terrain is useful only at the scale of a region.
     if (continentDetail) continentDetail.visible = zoom > 0.045 && zoom < 0.58
     if (continental) continental.visible = !continentDetail?.visible
+    if (!city && target.zoom > 0.22 && nearest(target.x, target.y).distance < 2200) void streamCity()
     if (zoom > 0.42 || target.zoom > 1.5) requestDetail()
     animation?.(simulation, camera)
     canvas.dataset.clock = simulation.toFixed(3)
@@ -563,9 +570,8 @@ export async function makeSurvey(
       !canvas.dataset.rendered
     )
       overlay(project, zoom, yaw)
-    backdrop.prepare(
-      !tracking && !active && !motion.matches && !dirty && !!animation && !document.hidden,
-    )
+    const animated = !!(animation || canal)
+    backdrop.prepare(!tracking && !active && !motion.matches && !dirty && animated && !document.hidden)
     dirty = false
     glaze(scene, camera)
     canvas.dataset.rendered = 'true'
@@ -583,7 +589,7 @@ export async function makeSurvey(
     if (moving) draw()
     else {
       last = 0
-      if (!document.hidden && !motion.matches && animation) {
+      if (!document.hidden && !motion.matches && animated) {
         const delay = r < 680 ? 0 : r < 2500 ? 30 : r < 15000 ? 64 : 150
         clearTimeout(scheduled)
         if (delay) scheduled = window.setTimeout(draw, delay)
@@ -732,7 +738,10 @@ export async function makeSurvey(
     const ticket = ++request
     if (!d) return true
     const site = getSite(d.id)!
-    if (!(await model(d.id, site))) throw Error('Missing architecture')
+    const main = model(d.id, site)
+    for (const extension of d.extensions || []) void model(extension, site)
+    void streamCity()
+    if (!(await main)) throw Error('Missing architecture')
     if (request !== ticket) return false
     intent = site
     travelTo(station(site))
@@ -908,11 +917,10 @@ export async function makeSurvey(
       resize()
       warn((ultra ? '4K' : 'Auto') + ' · ' + canvas.width + ' × ' + canvas.height)
     }
-  if (!deferCity) await populate()
+  if (!deferCity) await streamCity()
   ready = true
   new ResizeObserver(resize).observe(canvas.parentElement!)
   resize()
-  if (deferCity) requestAnimationFrame(() => void populate())
   return {
     focus,
     reset,

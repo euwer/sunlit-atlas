@@ -26,7 +26,8 @@ createServer((req, res) => {
   }
   const file = resolve(root, '.' + path + (path.endsWith('/') ? 'index.html' : ''))
   const type = mime[extname(file)]
-  if (!file.startsWith(root + sep) || !type || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
+  const stat = file.startsWith(root + sep) && type ? statSync(file, { throwIfNoEntry: false }) : null
+  if (!stat?.isFile()) {
     res.writeHead(404).end('Not found')
     return
   }
@@ -35,10 +36,20 @@ createServer((req, res) => {
     return
   }
   const gzip = /gzip/.test(req.headers['accept-encoding'] || '') && !/woff2|png|webp|jpeg/.test(type)
-  res.writeHead(200, {
-    'Content-Type': type,
+  const versioned = /^\/assets\/guide\/(?:art|champions)\/[a-f0-9]{24}\.(webp|jpg|png)$/.test(path)
+  const tag = `W/"${stat.ino}-${stat.size}-${stat.mtimeMs}"`
+  const headers = {
     Vary: 'Accept-Encoding',
-    'Cache-Control': 'private, no-cache',
+    'Cache-Control': versioned ? 'private, max-age=31536000, immutable' : 'private, no-cache',
+    ETag: tag,
+  }
+  if (req.headers['if-none-match']?.split(/,\s*/).includes(tag)) {
+    res.writeHead(304, headers).end()
+    return
+  }
+  res.writeHead(200, {
+    ...headers,
+    'Content-Type': type,
     'X-Content-Type-Options': 'nosniff',
     ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
   })

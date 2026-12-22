@@ -1,7 +1,7 @@
 /** Bundle a private review copy with embedded assets. No server is used. */
 import { build } from 'esbuild'
 import { join } from 'node:path'
-import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { output, readWorld } from './world.ts'
 import { article, escape } from '../src/content.ts'
 
@@ -36,15 +36,24 @@ for (const file of ['finish.webp', 'biomes.webp']) {
   const name = 'assets/' + file
   if (existsSync(join(output, name))) blobs['/' + name] = data(name, 'image/webp')
 }
-if (existsSync(join(output, 'assets/guide'))) {
-  for (const item of readdirSync(join(output, 'assets/guide'), { recursive: true, encoding: 'utf8' })) {
-    if (!/\.(?:png|jpg|webp)$/.test(item)) continue
-    const name = 'assets/guide/' + item.replaceAll('\\', '/')
-    blobs['/' + name] = data(
-      name,
-      name.endsWith('.webp') ? 'image/webp' : name.endsWith('.jpg') ? 'image/jpeg' : 'image/png',
-    )
-  }
+// A build directory can contain older fingerprinted copies. Only embed
+// the assets referenced by the current world, once per portrait strip.
+const guideFiles = new Set<string>()
+const world = JSON.parse(read('world.json').toString(), (key, value) => {
+  if (
+    key === 'image' &&
+    typeof value === 'string' &&
+    /^(art|champions)\/[a-zA-Z0-9._-]+\.(?:png|webp|jpg)$/.test(value)
+  )
+    guideFiles.add(value)
+  return value
+})
+for (const item of guideFiles) {
+  const name = 'assets/guide/' + item
+  blobs['/' + name] = data(
+    name,
+    name.endsWith('.webp') ? 'image/webp' : name.endsWith('.jpg') ? 'image/jpeg' : 'image/png',
+  )
 }
 let css = read('style.css').toString()
 for (const name of ['display.woff2', 'text.woff2', 'assets/chapters.webp']) {
@@ -85,7 +94,7 @@ const script = await build({
   minify: true,
   legalComments: 'inline',
 })
-const pack = { assets: blobs, world: JSON.parse(read('world.json').toString()), sun }
+const pack = { assets: blobs, world, sun }
 const js =
   'window.atlasPack=' +
   JSON.stringify(pack).replaceAll('<', '\\u003c') +

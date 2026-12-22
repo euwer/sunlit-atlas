@@ -3,6 +3,7 @@ import { icon, navIcon, compass } from './icons.ts'
 import { makePins } from './pins.ts'
 import type { World, Place, District } from './schema.ts'
 import { regionalArticle, openChapter, championIndex, type Guide } from './guide.ts'
+import { warmGuide } from './guide-cache.ts'
 import type { Viewer } from './viewer.ts'
 
 declare global {
@@ -47,6 +48,7 @@ async function start() {
   const w: World & { extras: string[]; guide?: Guide } =
     pack?.world ?? (await fetch('/world.json').then((r) => r.json()))
   const root = get('#atlas')
+  const warm = !pack && w.guide ? warmGuide(root, w.guide) : undefined
   root.innerHTML = `
  <canvas id="view" role="application" aria-label="3D map. Drag to pan, right-drag to rotate and tilt. Arrow keys move, plus and minus zoom, Home resets." tabindex="0"></canvas>
  <div id="shade"></div><nav id="pins" aria-label="Map locations"></nav>
@@ -147,6 +149,7 @@ async function start() {
     mode = 'region',
     labelsVisible = true
   let deferred: { p: Place; view?: string } | undefined
+  let panelFrame = 0
   let loading = false
   let timer: number,
     previous = 'home',
@@ -159,13 +162,14 @@ async function start() {
     timer = window.setTimeout(() => (get('#message').textContent = ''), 3500)
   }
   function cancel() {
+    cancelAnimationFrame(panelFrame)
     viewer?.cancel()
     if (loading) notify()
     loading = false
   }
   function show(kind: string, title: string, html: string) {
     cancel()
-    viewer?.draw()
+    if (kind !== 'place') viewer?.draw()
     previous = state
     state = kind
     panel.hidden = false
@@ -298,8 +302,16 @@ async function start() {
     } else if (p) {
       const guide = w.guide && regionalArticle(w, p, w.guide)
       show('place', guide ? p.name : 'Place guide', guide || article(w, p))
-      if (p.point) viewer?.focus(p.point, p.kind === 'region' ? 2.5 : 5.2)
-      else viewer?.draw()
+      // Start the panel's image requests and give it a paint before an
+      // expensive map flight. A second selection cancels the queued focus.
+      if (viewer) {
+        const focus = () => {
+          if (p.point) viewer?.focus(p.point, p.kind === 'region' ? 2.5 : 5.2)
+          else viewer?.draw()
+        }
+        if (guide) panelFrame = requestAnimationFrame(focus)
+        else focus()
+      }
     } else {
       hide()
       viewer?.reset()
@@ -506,12 +518,19 @@ async function start() {
   toggleLabels(true)
   reading.hidden = true
   root.hidden = false
+  // A direct reading link can display its panel while the terrain loads.
+  const earlyGuide =
+    !currentURL().searchParams.has('visit') && !!w.guide?.regions[currentURL().pathname.split('/')[2]]
+  if (earlyGuide) await follow()
   try {
     viewer = await (await viewerModule).makeView(canvas, w, pins.overlay, notify, syncCamera)
     if (get('#message').textContent?.startsWith('Loading ')) notify()
     root.classList.add('loaded')
     if (deferred) await navigate(deferred.p, true, true, deferred.view)
-    else if (currentURL().pathname !== '/') await follow()
+    else if (selected && state === 'place') {
+      if (selected.point) viewer.focus(selected.point, selected.kind === 'region' ? 2.5 : 5.2)
+    } else if (!earlyGuide && currentURL().pathname !== '/') await follow()
+    if (warm) requestAnimationFrame(warm)
   } catch (err) {
     console.error(err)
     root.hidden = true

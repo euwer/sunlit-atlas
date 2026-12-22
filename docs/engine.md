@@ -51,6 +51,10 @@ An optional `illustrations` array maps place IDs to equally sized 2:1 panels sta
 
 An optional `assets/guide/guide.json` supplies an index of `champions`, a `regions` object keyed by place ID, a `places` object of illustration lists, and a `credit` line. The schema in [scripts/guide.ts](../scripts/guide.ts) specifies each record. Store rights-cleared artwork under `assets/guide/art` and portraits under `assets/guide/champions`. The builder copies only referenced images. Link each item to its HTTPS source. A region can include local facts, portraits, chapters with slides, and shortcuts to the cameras of its district. Use a stop's URL slug as an illustration key for a distinct view, or the place ID to share a cover. Origins and credits stay available in the gallery. An illustration's optional `detail` contains horizontal and vertical focus percentages and a zoom multiplier from 1 to 5. Use `viewpointOnly` to show a camera in the views list, separate from named places. Set `previousSlug` when renaming a stop to keep the previous direct link working.
 
+The build packs portraits into WebP strips and generates compact panel images. The gallery keeps its full-resolution sources. Each guide image has a content-derived filename. When hosting on another server, allow long-lived private caching for these filenames and revalidate the HTML, scripts and `world.json`. The built-in server does this automatically.
+
+On desktop and mobile, the atlas warms regional portraits, covers and chapter cards two at a time after the map opens. Hovering over a region, touching it or focusing its link prioritizes the first images. The background queue pauses in hidden tabs and skips connections reporting data saver or 2G. Opening a region does not require the city meshes. The survey requests those on approach or when visiting a district.
+
 After building, `npm run offline` bundles the models, text, interface, fonts and attribution into a single HTML file beside the generated site. Keep review files private when the content requires it. On a browser that restricts local HTML, use the loopback server instead.
 
 ## Geometry and tests
