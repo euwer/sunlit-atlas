@@ -60,7 +60,7 @@ export function minimumPitch(radius: number) {
     const t = clamp(Math.log(Math.max(radius, 1) / start) / Math.log(end / start), 0, 1)
     return t * t * (3 - 2 * t)
   }
-  return 0.005 + 0.97 * ramp(175, 4100) + 0.24 * ramp(1800, 27500)
+  return 0.005 + 0.805 * ramp(175, 4100) + 0.24 * ramp(1800, 27500)
 }
 
 /** Fixed for a given viewport and device, independent of input and camera. */
@@ -89,4 +89,24 @@ export function surveyDensity(
   const bound = maxTextureSize / Math.max(1, width, height)
   const budget = Math.sqrt(limit / Math.max(1, width * height))
   return Math.min(bound, 3, requested, Math.max(1, budget))
+}
+
+/** Shorten an orbit inside a rectangular passage along the viewing ray.
+ * Moving each axis separately changes both heading and pitch on a side view.
+ * The view target is already expressed relative to the district center.
+ */
+export function passageReach(
+  x: number,
+  y: number,
+  offsetX: number,
+  offsetY: number,
+  halfWidth: number,
+  south: number,
+  north: number,
+) {
+  const limit = (v: number, delta: number, lo: number, hi: number) => {
+    if (Math.abs(delta) < 1e-8) return 1
+    return clamp(((delta > 0 ? hi : lo) - v) / delta, 0.005, 1)
+  }
+  return Math.min(limit(x, offsetX, -halfWidth, halfWidth), limit(y, offsetY, -south, north))
 }

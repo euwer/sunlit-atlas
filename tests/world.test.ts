@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { matches, escape, article } from '../src/content.ts'
 import { book, place } from '../src/schema.ts'
-import { home, pan, zoomAt, minimumPitch, surveyDensity } from '../src/camera.ts'
+import { home, pan, zoomAt, minimumPitch, passageReach, surveyDensity } from '../src/camera.ts'
 import { readWorld } from '../scripts/world.ts'
 
 const world = readWorld()
@@ -77,13 +77,27 @@ test('4K mode preserves aspect ratio and respects texture size and pixel budget'
 
 test('pitch limit grows continuously with distance, preserving close skyline views', () => {
   for (const near of [27, 98, 102, 166, 175]) assert.equal(minimumPitch(near), 0.005)
-  for (const horizon of [4600, 7000, 12500, 29600, 47000]) assert(minimumPitch(horizon) > Math.PI / 3.2)
-  assert(minimumPitch(28500) > 1.21)
-  assert(minimumPitch(28500) < 1.23)
+  for (const horizon of [4600, 7000, 12500, 29600, 47000]) assert(minimumPitch(horizon) > Math.PI / 3.9)
+  assert(minimumPitch(28500) > 1.04)
+  assert(minimumPitch(28500) < 1.06)
+  assert(minimumPitch(6167) > 0.88 && minimumPitch(6167) < 0.94)
   assert(minimumPitch(300) < 0.28)
   assert(minimumPitch(1073) < 0.599)
   for (let r = 25; r < 75000; r *= 1.005) {
     const delta = minimumPitch(r * 1.005) - minimumPitch(r)
     assert(delta >= 0 && delta < 0.003)
+  }
+})
+
+test('street orbit follows the view ray inside a narrow passage in every direction', () => {
+  assert.equal(passageReach(0, 0, 0, -29, 4.35, 34, 24), 1)
+  for (let degree = 0; degree < 360; degree++) {
+    const a = (degree * Math.PI) / 180
+    const dx = Math.cos(a) * 38,
+      dy = Math.sin(a) * 38
+    const reach = passageReach(-1, 4, dx, dy, 4.35, 34, 24)
+    assert(reach > 0 && reach <= 1)
+    assert(Math.abs(-1 + dx * reach) <= 4.351)
+    assert(4 + dy * reach >= -34.001 && 4 + dy * reach <= 24.001)
   }
 })

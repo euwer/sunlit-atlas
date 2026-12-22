@@ -6,7 +6,7 @@ import { createBasin, paintArchitecture, artSheet, finishSheet, tideClock } from
 import { makeBackdrop } from './backdrop.ts'
 import { makeGlaze } from './glaze.ts'
 import { paintLand } from './materials.ts'
-import { clamp, minimumPitch, surveyDensity } from './camera.ts'
+import { clamp, minimumPitch, passageReach, surveyDensity } from './camera.ts'
 import type { World, Point, District } from './schema.ts'
 import type { Overlay } from './viewer.ts'
 
@@ -81,7 +81,8 @@ export async function makeSurvey(
 
   const sites = w.districts.map((d) => {
     const [x, y] = w.places.find((p) => p.id === d.id)!.point!
-    return { d, x: east(x), y: north(y), base: d.base || 0 }
+    const [dx, dy] = d.siteOffset ?? [0, 0]
+    return { d, x: east(x) + dx, y: north(y) + dy, base: d.base ?? 0 }
   })
   type Site = (typeof sites)[number]
   const getSite = (id?: string) => sites.find((t) => t.d.id === id)
@@ -163,8 +164,8 @@ export async function makeSurvey(
     if (work) return work
     const job = asset(id)
       .then((mesh) => {
-        paintArchitecture(mesh)
         mesh.position.set(site.x, site.base, -site.y)
+        paintArchitecture(mesh, !!site.d.hollow, mesh.position)
         backdrop.add(mesh)
         loaded.add(id)
         renderer.shadowMap.needsUpdate = true
@@ -241,7 +242,16 @@ export async function makeSurvey(
   const [grid, field, pigment] = await landscape
   if (canal)
     scene.add(
-      createBasin(canal, field, meters, worldField || field, new T.Vector3(offsetX, -offsetY, factor)),
+      createBasin(
+        canal,
+        field,
+        meters,
+        worldField || field,
+        new T.Vector3(offsetX, -offsetY, factor),
+        sites.flatMap((site) =>
+          site.d.hollow ? [new T.Vector4(site.x, -site.y, ...site.d.hollow.halfSize)] : [],
+        ),
+      ),
     )
   // Let the reader use the continental chart while the harbor streams.
   // Direct links still start at the requested camera with the fleet in place.
@@ -331,12 +341,20 @@ export async function makeSurvey(
   function interpolate(start: Orbit, t: number) {
     const zoom = start.zoom * Math.pow(target.zoom / start.zoom, t)
     const span = 1 - start.zoom / target.zoom
-    const travel = Math.abs(span) < 1e-5 ? t : (1 - start.zoom / zoom) / span
+    let travel = Math.abs(span) < 1e-5 ? t : (1 - start.zoom / zoom) / span
+    // Clear the rooftops first when crossing from one elevation to another.
+    // Enter the new shaft only after reaching its opening.
+    const across =
+      flight &&
+      Math.hypot(start.x - target.x, start.y - target.y) > 110 &&
+      Math.min(start.zoom, target.zoom) > 1.35
+    const lift = across ? 156 * Math.sin(Math.PI * t) : 0
+    if (across) travel = smooth(t, 0.205, 0.795)
     const delta = target.yaw - start.yaw
     view = {
       x: mix(start.x, target.x, travel),
       y: mix(start.y, target.y, travel),
-      z: mix(start.z, target.z, t),
+      z: mix(start.z, target.z, t) + lift,
       tilt: mix(start.tilt, target.tilt, t),
       zoom,
       yaw: start.yaw + Math.atan2(Math.sin(delta), Math.cos(delta)) * t,
@@ -357,7 +375,11 @@ export async function makeSurvey(
       flight = {
         from: { ...view },
         start: performance.now(),
-        duration: clamp(580 + 214 * steps, 580, 1820),
+        duration: clamp(
+          580 + 214 * steps + Math.hypot(view.x - next.x, view.y - next.y) * 3.2,
+          580,
+          1820,
+        ),
       }
     move()
   }
@@ -417,6 +439,48 @@ export async function makeSurvey(
       z + Math.sin(tilt) * r,
       -y + Math.cos(yaw) * horizontal,
     )
+    // As the eye leaves a deep cut, rise above the rim before retreating
+    // across the rock wall. Keep the same target, yaw and camera throughout.
+    const cellar = sites.find(
+      (s) =>
+        s.d.hollow &&
+        Math.abs(x - s.x) < s.d.hollow.halfSize[0] &&
+        Math.abs(y - s.y) < s.d.hollow.halfSize[1],
+    )
+    if (cellar?.d.hollow) {
+      const {
+        halfSize: [w, h],
+        rim,
+      } = cellar.d.hollow
+      const inner =
+        1 - smooth(Math.max(Math.abs(x - cellar.x) / w, Math.abs(y - cellar.y) / h), 0.47, 1)
+      const floor = cellar.base
+      const top = floor + rim
+      const climb = smooth(r, 34, 86) * inner
+      const ceiling = top + 12
+      const rise = Math.max(0, ceiling - camera.position.y)
+      camera.position.y += climb * rise
+      const inside = inner * (1 - smooth(camera.position.y, top - 12, ceiling))
+      // At walking height rotate the eye within the street. Above the
+      // terraces the full orbit is available again.
+      const k = smooth(camera.position.y - floor, 16, 54)
+      const dx = mix(w * 0.068, w * 0.23, k),
+        dy = mix(h * 0.5, h * 0.585, k)
+      const reach = passageReach(
+        x - cellar.x,
+        y - cellar.y,
+        camera.position.x - x,
+        -camera.position.z - y,
+        dx,
+        dy,
+        dy * 0.715,
+      )
+      // Preserve the climb used to leave the opening, including on a side view.
+      const constrained = mix(1, reach, inside)
+      camera.position.x = x + (camera.position.x - x) * constrained
+      camera.position.z = -y + (camera.position.z + y) * constrained
+      camera.position.y -= Math.sin(tilt) * r * (1 - constrained) * (1 - climb)
+    }
     camera.lookAt(x, z, -y)
     camera.updateMatrixWorld()
     if (!active && zoom > 0.056 && zoom < 0.42 && width > 720) loadRegion?.()
@@ -432,11 +496,13 @@ export async function makeSurvey(
     }
     const { site, distance } = nearest(x, y)
     const near =
-      bookmark && zoom > 1.35
-        ? bookmark.d.id
-        : zoom > 2.65 && distance < Math.max(154, site.d.width * 0.56) && loaded.has(site.d.id)
-          ? site.d.id
-          : ''
+      flight && intent && zoom > 1.35
+        ? intent.d.id
+        : bookmark && zoom > 1.35
+          ? bookmark.d.id
+          : zoom > 2.65 && distance < Math.max(154, site.d.width * 0.56) && loaded.has(site.d.id)
+            ? site.d.id
+            : ''
     if (near !== focusId) {
       focusId = near
       if (near && !flight) intent = getSite(near)
@@ -488,6 +554,19 @@ export async function makeSurvey(
       mix(north(w.center[1]), north(-55), panSpace),
       mix(north(w.center[1]), north(55), panSpace),
     )
+    const chamber = bookmark ?? intent
+    if (
+      chamber?.d.hollow &&
+      target.zoom > range / 72 &&
+      target.z < chamber.base + chamber.d.hollow.rim
+    ) {
+      // Keep the focus inside the free central passage at walking height.
+      const [w, h] = chamber.d.hollow.halfSize
+      const upper = smooth(target.z - chamber.base, 14, 55)
+      const width = w * mix(0.042, 0.18, upper)
+      target.x = clamp(target.x, chamber.x - width, chamber.x + width)
+      target.y = clamp(target.y, chamber.y - 0.4 * h, chamber.y + 0.32 * h)
+    }
     target.tilt = clamp(target.tilt, tiltLimit(target.zoom), 1.52)
     draw()
   }
@@ -525,10 +604,12 @@ export async function makeSurvey(
     // wheel deltas never kick the camera toward a marker in a single step.
     const closest = Math.min(pointed.distance, center.distance)
     const maxZoom = bookmark
-      ? range / 27
-      : intent || !atlas
-        ? 17
-        : mix(0.24, 17, 1 - smooth(closest, 210, 630))
+      ? range / (bookmark.d.hollow ? 7 : 27)
+      : intent?.d.hollow
+        ? range / 9
+        : intent || !atlas
+          ? 17
+          : mix(0.24, 17, 1 - smooth(closest, 210, 630))
     const next = clamp(prev * amount, min, Math.max(prev, maxZoom))
     if (Math.abs(prev - next) < 1e-8) return
     // The wheel is a dolly. Make only a small reversible pitch correction
@@ -546,7 +627,7 @@ export async function makeSurvey(
     target.y += (b - d) * preserve
     if (intent && !bookmark) {
       const site = station(intent)
-      if (amount > 1 && prev < range / 130) {
+      if (amount > 1 && prev < range / (intent.d.hollow ? 52 : 130)) {
         const strength = smooth(next, 0.085, 1.35)
         const ease = 1 - Math.exp(-Math.abs(Math.log(next / prev)) * (0.86 + strength * 3.4))
         target.x = mix(target.x, site.x, ease)

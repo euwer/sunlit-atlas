@@ -311,6 +311,26 @@ async function start() {
 
     visit.dataset.camera = ''
     const select = get<HTMLSelectElement>('#stop')
+    // A shared regional pin can have several elevations. Keep the adjoining
+    // district in the same selector as the local cameras.
+    const neighbors = w.survey
+      ? w.districts.flatMap((d) => {
+          const q = find(d.id)
+          return q?.point &&
+            p.point &&
+            q.id !== p.id &&
+            q.point[0] === p.point[0] &&
+            q.point[1] === p.point[1]
+            ? [q]
+            : []
+        })
+      : []
+    if (neighbors.length) {
+      const links = document.createElement('optgroup')
+      links.label = 'Connected districts'
+      for (const q of neighbors) links.append(new Option(q.name, 'district:' + q.id))
+      select.append(links)
+    }
     const names = district.stops.map((s) => viewpointName(s.name))
     const showStop = (i: number) => {
       visit.dataset.camera = district.stops[i].dock || 'left'
@@ -329,6 +349,11 @@ async function start() {
     }
     if (w.survey && requested >= 0 && here.pathname === route(p)) showStop(requested)
     select.onchange = () => {
+      if (select.value.startsWith('district:')) {
+        const next = neighbors.find((q) => 'district:' + q.id === select.value)
+        if (next) void navigate(next, true)
+        return
+      }
       const i = select.value === '' ? -1 : Number(select.value)
       if (i < 0) {
         visit.dataset.camera = ''

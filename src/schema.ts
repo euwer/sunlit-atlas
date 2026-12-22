@@ -77,6 +77,13 @@ export const book = z
         id,
         description: label,
         base: z.number().optional(),
+        siteOffset: z.tuple([z.number(), z.number()]).optional(),
+        hollow: z
+          .strictObject({
+            halfSize: z.tuple([z.number().positive(), z.number().positive()]),
+            rim: z.number().positive(),
+          })
+          .optional(),
         approach: id.optional(),
         extensions: z.array(id).optional(),
         width: z.number().positive(),

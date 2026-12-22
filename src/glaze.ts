@@ -1,7 +1,8 @@
 import * as T from 'three'
 
 // The district shaders paint directly into the display palette. The alpha
-// channel carries water ripples to this pass and is opaque on solid surfaces.
+// channel carries water ripples below .74 and lamp coverage in sheltered
+// districts between .78 and .95. Daylight surfaces use the full value.
 export function makeGlaze(renderer: T.WebGLRenderer) {
   const gl = renderer.getContext()
   const info = gl.getExtension('WEBGL_debug_renderer_info')
@@ -104,9 +105,11 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      ivec2 center=ivec2(gl_FragCoord.xy);
      vec4 raw=texelFetch(sceneColor,center,0);
      // These two scales supply both architectural glow and hill shading.
-     vec3 pool=textureLod(sceneColor,coord,2.).rgb;
+     vec4 narrow=textureLod(sceneColor,coord,2.);
+     vec3 pool=narrow.rgb;
      float nearLight=value(pool);
-     vec3 field=textureLod(sceneColor,coord,4.).rgb;
+     vec4 broad=textureLod(sceneColor,coord,4.);
+     vec3 field=broad.rgb;
      float illumination=value(field);
      vec3 terrain=vec3(0.);
      if(aerial>0.){
@@ -157,9 +160,24 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
        vec2 st=pixel*scale;
        float extent=max(.14,range*scale*2./(size.y*lens[1][1]));
        float under=crease(vec2(st.x,0.),range,extent)+crease(vec2(0.,st.y),range,extent);
-       col*=1.-vec3(.059,.055,.042)*under*district*(1.-smoothstep(90.,270.,range));
+       col*=1.-vec3(.034,.031,.026)*under*district*(1.-smoothstep(90.,270.,range));
      }
 
+     // Two soft footprints contain the fraction of light-emitting paint.
+     // Reflect its actual hue into nearby dark surfaces. A bright sky or
+     // a whitewashed wall alone cannot trigger the effect.
+     float sheltered=smoothstep(.751,.779,raw.a)*(1.-smoothstep(.946,.99,raw.a))
+                    *(1.-smoothstep(248.,362.,range))*district;
+     vec3 interior=col;
+     if(sheltered>0.){
+       vec2 lamps=clamp((vec2(240.)-255.*vec2(narrow.a,broad.a))/40.,0.,1.);
+       lamps*=smoothstep(vec2(.205),vec2(.52),vec2(max(max(pool.r,pool.g),pool.b),
+                                                       max(max(field.r,field.g),field.b)));
+       vec3 spill=pool*lamps.x*.323+field*lamps.y*.48;
+       interior+=spill*smoothstep(.795,.94,raw.a)*(1.-smoothstep(.14,.66,value(col)));
+       interior+=vec3(.008,.004,.014)*(1.-smoothstep(.048,.22,value(col)));
+       interior*=1.-.19*smoothstep(.19,.5,dot(coord-.5,coord-.5));
+     }
      // Collect light from broad, bright patches. Confine the blue spill
      // to luminous details on solid surfaces, away from sky and water.
      float sky=smoothstep(720.,1600.,range);
@@ -182,7 +200,7 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      float glint=max(0.,nearLight-key)*smoothstep(.5,.84,nearLight);
      float glow=max(0.,illumination-key)*smoothstep(.38,.8,illumination);
      col=mix(vec3(key),col,1.-.065*close-.067*sky*district);
-     col+=vec3(.025,.01,-.012)*land*(1.-shade);
+     col+=vec3(.029,.013,-.012)*land*(1.-shade);
      col+=vec3(1.,.886,.725)*(.047*glint+.081*glow);
      col+=(key-.38)*(.081*close+.014*land);
      col+=vec3(.037,.028,.004)*sun*land;
@@ -192,7 +210,7 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      vec3 over=max(vec3(0.),col-.82);
      col-=over*over/(over+.45);
      col+=vec3(.013,.014,.024)*(1.-smoothstep(.036,.265,key));
-     gl_FragColor=vec4(mix(col,terrain,aerial),1.);
+     gl_FragColor=vec4(mix(mix(col,interior,sheltered),terrain,aerial),1.);
    }`,
     }),
   )

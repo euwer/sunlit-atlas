@@ -82,7 +82,13 @@ export function makePins(layer: HTMLElement, w: World) {
       // A paired label shares a geographic anchor. Stack its two seals
       // in screen space, even when the map has rotated through 90 degrees.
       const paired = sidePair && m?.offset?.[1]
-      const [left, top] = (atlas && !far) || paired ? project(...p.point!, 0.5) : project(x, y, 0.5)
+      const offset = city && atlas ? w.districts.find((d) => d.id === p.id)?.siteOffset : undefined
+      const factor = w.survey?.continent?.meters ?? 1
+      const [left, top] = offset
+        ? project(p.point![0] + offset[0] / factor, p.point![1] + offset[1] / factor, 0.5)
+        : (atlas && !far) || paired
+          ? project(...p.point!, 0.5)
+          : project(x, y, 0.5)
       const tx = Math.round(left)
       const feature = featured.has(p.id)
       let ty = Math.round(top) + (feature ? Math.min(87, zoom * 13) : active && zoom > 3.1 ? 54 : 0)

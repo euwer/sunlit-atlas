@@ -162,7 +162,7 @@ async function orbit(page: Page) {
     y = height * 0.52
   await page.mouse.move(x, y)
   await page.mouse.down({ button: 'right' })
-  await page.mouse.move(x + 80, y + (before.pitch > 1 ? -74 : 74))
+  await page.mouse.move(x + 80, y + (before.pitch > 1 ? -135 : 74))
   await page.mouse.up({ button: 'right' })
   await page.waitForFunction((yaw) => {
     const d = document.querySelector('canvas')?.dataset
@@ -303,6 +303,28 @@ async function run(mode: 'desktop' | 'touch' | 'missing' | 'orbit') {
         .click()
       await page.waitForSelector('#view[data-focus="' + first.id + '"]')
       await orbit(page)
+      const connected = world.districts.find(
+        (d) =>
+          d.id !== first.id &&
+          world.places.some(
+            (p) =>
+              p.id === d.id &&
+              p.point &&
+              anchor.point &&
+              p.point[0] === anchor.point[0] &&
+              p.point[1] === anchor.point[1],
+          ),
+      )
+      if (connected && world.survey) {
+        const original = await state(page)
+        await page.selectOption('#stop', 'district:' + connected.id)
+        await page.waitForSelector('#view[data-focus="' + connected.id + '"]')
+        const lower = await state(page)
+        assert.notEqual(lower.center, original.center)
+        await page.selectOption('#stop', 'district:' + first.id)
+        await page.waitForSelector('#view[data-focus="' + first.id + '"]')
+        assert((await state(page)).loaded.includes(connected.id))
+      }
     } else if (mode === 'touch') await pinch(page)
     else if (mode === 'desktop') await roundTrip(page, requests)
     else {

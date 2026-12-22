@@ -59,7 +59,7 @@ export function regionalArticle(w: World, p: Place, guide: Guide) {
     ? `<svg viewBox="-20 -20 40 40" aria-hidden="true"><path fill-rule="evenodd" fill="currentColor" d="${e(label.crest)}"/></svg>`
     : icon(label?.icon || 'compass')
   const district = w.districts.find((d) => d.id === p.id)
-  const linked = w.districts.find((d) => d.stops.some((s) => s.place === p.id))
+  const linked = district ? undefined : w.districts.find((d) => d.stops.some((s) => s.place === p.id))
   const jump = linked?.stops.find((s) => s.place === p.id)
   const plate = (key: string, name: string, d: District, view = '', fallback = '') => {
     const art = guide.places[key]?.[0] || guide.places[fallback]?.[0] || guide.places[d.id]?.[0]
