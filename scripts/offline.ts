@@ -32,6 +32,10 @@ if (w.survey?.continent)
       'assets/' + name,
       name.endsWith('.png') ? 'image/png' : 'image/webp',
     )
+for (const file of ['finish.webp', 'biomes.webp']) {
+  const name = 'assets/' + file
+  if (existsSync(join(output, name))) blobs['/' + name] = data(name, 'image/webp')
+}
 if (existsSync(join(output, 'assets/guide'))) {
   for (const item of readdirSync(join(output, 'assets/guide'), { recursive: true, encoding: 'utf8' })) {
     if (!/\.(?:png|jpg|webp)$/.test(item)) continue

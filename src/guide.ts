@@ -10,6 +10,7 @@ export type Illustration = {
   source: string
   credit: string
   page?: string
+  detail?: [number, number, number]
 }
 type Chapter = {
   id: string
@@ -62,7 +63,11 @@ export function regionalArticle(w: World, p: Place, guide: Guide) {
   const jump = linked?.stops.find((s) => s.place === p.id)
   const plate = (key: string, name: string, d: District, view = '', fallback = '') => {
     const art = guide.places[key]?.[0] || guide.places[fallback]?.[0] || guide.places[d.id]?.[0]
-    return `<button class="place-scene" data-enter="${d.id}" data-view="${e(view)}" title="${e(art?.credit || name)}">${image(art?.image || r.image)}
+    const crop = art?.detail
+    const style = crop
+      ? ` style="--crop-x:${crop[0]}%;--crop-y:${crop[1]}%;--crop-scale:${crop[2]}"`
+      : ''
+    return `<button class="place-scene"${style} data-enter="${d.id}" data-view="${e(view)}" title="${e(art?.credit || name)}">${image(art?.image || r.image)}
    <span><strong>${e(name)}</strong><small>Explore in 3D</small></span>${icon('box')}</button>`
   }
   const stops = district?.stops || []
@@ -78,13 +83,17 @@ export function regionalArticle(w: World, p: Place, guide: Guide) {
     )
     .join('')
   const explore = district || linked
-  const cards =
-    models.map((d) => plate(d.id, w.places.find((q) => q.id === d.id)!.name, d)).join('') +
-    (district
+  const stopCards = (views: boolean) =>
+    district
       ? stops
+          .filter((s) => !!s.viewpointOnly === views)
           .map((s) => plate(viewpointName(s.name), s.name, district, viewpointName(s.name), s.place))
           .join('')
-      : '')
+      : ''
+  const cards =
+    models.map((d) => plate(d.id, w.places.find((q) => q.id === d.id)!.name, d)).join('') +
+    stopCards(false)
+  const views = stopCards(true)
   return `<article class="guide-book">
    <div class="guide-head">${image(r.image, '', true)}
      <div class="region-sign"><span>${crest}</span><div><h1>${e(r.name)}</h1><small>${e(subtitle)}</small></div></div>
@@ -97,6 +106,7 @@ export function regionalArticle(w: World, p: Place, guide: Guide) {
     ${explore ? `<button class="enter-city" data-enter="${explore.id}" data-view="${jump ? viewpointName(jump.name) : ''}">${icon('box')} ${jump ? e(jump.name) : 'Explore in 3D'}</button>` : ''}</div>
    ${chapters ? `<section class="feature-group">${heading('Featured in ' + r.name)}${chapters}</section>` : ''}
    ${cards ? `<section class="place-group">${heading('Places in ' + r.name)}${cards}</section>` : ''}
+   ${views ? `<section class="place-group camera-group">${heading('Views of ' + r.name)}${views}</section>` : ''}
    ${other.length ? `<details class="other-entries"><summary>${cards ? 'More from the atlas' : 'Places in ' + e(r.name)} <b>${other.length}</b></summary>${list(other)}</details>` : ''}
    <p class="art-credit">${e(guide.credit || 'Artwork credited to the original artists')}</p>
    <div class="paired-region">${w.labels

@@ -34,7 +34,14 @@ for (const file of [
 ]) {
   copy(join(root, 'assets', file), 'assets/' + file)
 }
-for (const file of ['landmarks.glb', 'groves.glb', 'pigment.webp', 'chapters.webp'])
+for (const file of [
+  'landmarks.glb',
+  'groves.glb',
+  'pigment.webp',
+  'chapters.webp',
+  'finish.webp',
+  'biomes.webp',
+])
   if (existsSync(join(root, 'assets', file))) copy(join(root, 'assets', file), 'assets/' + file)
 put(
   'style.css',
@@ -64,6 +71,8 @@ put(
   JSON.stringify({
     ...w,
     guide: loadGuide(),
+    finishes: existsSync(join(root, 'assets', 'finish.webp')),
+    biomes: existsSync(join(root, 'assets', 'biomes.webp')),
     pigment: existsSync(join(root, 'assets', 'pigment.webp')),
     extras: ['landmarks', 'groves'].filter((name) => existsSync(join(root, 'assets', name + '.glb'))),
   }),

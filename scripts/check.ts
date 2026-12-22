@@ -213,6 +213,7 @@ if (import.meta.main) {
     checkSite(world, [
       'field.png',
       ...files.keys(),
+      ...['finish.webp', 'biomes.webp'].filter((file) => existsSync(join(root, 'assets', file))),
       ...(world.survey?.continent
         ? ['continent-field.png', 'continent-pigment.webp', 'paint.webp']
         : []),

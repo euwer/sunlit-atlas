@@ -319,7 +319,14 @@ async function start() {
       viewer?.focus([x, y], 2.65, z)
     }
     const here = currentURL()
-    const requested = names.indexOf(here.searchParams.get('view') ?? '')
+    const slug = here.searchParams.get('view') ?? ''
+    const requested = names.includes(slug)
+      ? names.indexOf(slug)
+      : district.stops.findIndex((s) => s.previousSlug === slug)
+    if (requested >= 0 && names[requested] !== slug && here.pathname === route(p)) {
+      here.searchParams.set('view', names[requested])
+      navigateTo(here.pathname + here.search)
+    }
     if (w.survey && requested >= 0 && here.pathname === route(p)) showStop(requested)
     select.onchange = () => {
       const i = select.value === '' ? -1 : Number(select.value)

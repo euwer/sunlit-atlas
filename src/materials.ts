@@ -68,6 +68,7 @@ export function paintLand(
   meters = 1,
   origin?: [number, number],
   inset?: number,
+  biomes: T.Texture | null = null,
 ) {
   const material = new T.ShaderMaterial({
     lights: true,
@@ -78,6 +79,7 @@ export function paintLand(
       meters: { value: meters },
       offset: { value: new T.Vector2(...(origin || [0, 0])) },
       pigmentMap: { value: pigmentMap },
+      biomeField: { value: biomes },
       field: { value: field },
     },
     vertexColors: true,
@@ -122,6 +124,7 @@ export function paintLand(
 #ifdef REGIONAL
 // Place after shared. A null sampler falls back to mesh color with gentle light.
 uniform sampler2D pigmentMap;
+uniform sampler2D biomeField;
 vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow) {
   vec3 dye = pow(max(baseLinear,vec3(.0001)),vec3(.4545));
   vec3 stroke = texture2D(pigmentMap,atlasUV()).rgb;
@@ -152,7 +155,47 @@ vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow
   col += vec3(.015,.033,.049)*max(-relief,0.);
   // On the steep faces exposed seams carry a broken, narrow highlight.
   col += vec3(.051,.047,.036)*stone*smoothstep(.35,.91,relief+.12*wash);
-  vec3 river = mix(vec3(.161,.246,.278),vec3(.26,.401,.469),cold);
+  // A separate data field is independent of the height and slope maps.
+  // Canopy extent, signed local light and climate define the regional color.
+  if(textureSize(biomeField,0).x>1){
+    vec3 coat=texture2D(biomeField,atlasUV()).rgb;
+    float marks=coat.g*2.-1.;
+    float warm=clamp(2.*coat.b-1.,-1.,1.);
+    float woods=smoothstep(.03,.86,coat.r);
+    vec3 bark=mix(vec3(.128,.225,.153),vec3(.282,.353,.145),.5+.47*warm);
+    vec3 slopeColor=mix(vec3(.225,.247,.328),vec3(.386,.281,.217),.5+.5*warm);
+    vec3 grove=mix(bark,vec3(.164,.278,.303),cold);
+    vec3 wetBed=vec3(.039,.023,-.01)*warm;
+    col=mix(col*(.874+.087*sand)+wetBed,slopeColor*(.97+.19*relief),.29*stone*(1.-frost));
+    col=mix(col,grove*(.996+.38*relief),woods*(.72-.33*stone));
+    col+=.081*max(0.,-warm)*vec3(-.72,.22,.314)*(1.-frost);
+    col+=vec3(.078,.056,.031)*max(0.,warm)*sand;
+    col*=1.+(.455+.23*woods)*marks;
+    col+=vec3(.025,.038,.063)*max(0.,-marks);
+    // Keep snow at the windswept ridge and cool the glacier's underside.
+    float lit=smoothstep(-.4,.51,relief+marks*.66);
+    vec3 ice=mix(vec3(.182,.254,.323),vec3(.919,.94,.933),lit);
+    col=mix(col,ice,frost*.39);
+    // Keep a broad band of shade over the high country. Avoid white
+    // highlights competing with region labels at the widest framing.
+    float chart=smoothstep(7300.,23800.,cameraPosition.y);
+    float elevation=smoothstep(.04,.31,fieldData.b);
+    vec3 vein=vec3(.183,.216,.233);
+    col=mix(col,vein,chart*(.078+.114*elevation+.103*frost));
+    col*=1.-chart*(.045+.087*sand);
+    // Fine seams cut diagonally across the light on a steep face.
+    // Suppress them below screen resolution to keep the image stable.
+    vec2 knot=vec2(world.x*.82-world.z*.59,world.y-.17*world.z+.11*world.x);
+    float visible=1.-smoothstep(.056,.178,max(length(dFdx(knot)),length(dFdy(knot))));
+    float rockShade=visible*stone*(1.-chart);
+    if(rockShade>.003){
+       float brush=noise(knot*vec2(4.2,1.67)+.69*marks);
+       float line=noise(knot*vec2(10.2,3.54)+1.55*brush);
+       float etched=smoothstep(.55,.88,line+.24*brush);
+       col+=vec3(.085,.078,.066)*(etched-.38)*rockShade;
+    }
+  }
+  vec3 river = mix(vec3(.147,.235,.256),vec3(.26,.401,.469),cold);
   river += vec3(.018,.035,.01)*sand;
   return mix(col,river*(.91+.14*sun+.13*wash)*(.68+.32*shadow),wet*.90);
 }

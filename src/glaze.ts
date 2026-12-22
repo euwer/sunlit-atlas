@@ -169,11 +169,13 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      // the dark trim on isolated foreground silhouettes.
      float solid=land*smoothstep(.72,.97,raw.a);
      float bank=solid*smoothstep(54.,208.,range);
-     float indirect=clamp(.65*nearLight+.35*illumination-value(col),0.,.32);
-     col+=vec3(.236,.265,.282)*bank*indirect;
-     float aura=smoothstep(.143,.414,pool.b-pool.r)*smoothstep(.458,.773,pool.b);
-     aura+=.59*smoothstep(.091,.236,field.g-field.r)*smoothstep(.428,.676,field.b);
-     col+=vec3(.056,.178,.287)*aura*solid;
+     float indirect=clamp(.68*nearLight+.32*illumination-value(col),0.,.29);
+     col+=vec3(.216,.242,.234)*bank*indirect;
+     // Only saturated cyan sources scatter light into adjacent pigment.
+     // The blue component of natural wall shade stays on its own plane.
+     float cyan=min(pool.b-pool.r,pool.g-pool.r);
+     float aura=smoothstep(.215,.47,cyan)*smoothstep(.496,.793,pool.b);
+     col+=vec3(.056,.156,.217)*aura*solid;
      float key=value(col);
      float shade=1.-smoothstep(.16,.54,key);
      float sun=smoothstep(.44,.81,key);
@@ -181,8 +183,8 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      float glow=max(0.,illumination-key)*smoothstep(.38,.8,illumination);
      col=mix(vec3(key),col,1.-.065*close-.067*sky*district);
      col+=vec3(.025,.01,-.012)*land*(1.-shade);
-     col+=vec3(1.,.876,.687)*(.094*glint+.176*glow);
-     col+=(key-.38)*(.084*close+.033*land);
+     col+=vec3(1.,.886,.725)*(.047*glint+.081*glow);
+     col+=(key-.38)*(.081*close+.014*land);
      col+=vec3(.037,.028,.004)*sun*land;
      col+=vec3(.016,.01,.003)*shade*close;
      vec2 delta=coord-.5;

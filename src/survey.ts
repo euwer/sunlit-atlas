@@ -2,11 +2,11 @@ import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'meshoptimizer/decoder'
 import { createTraffic, flightPose, type TrafficPath } from './traffic.ts'
-import { createBasin, paintArchitecture, artSheet, tideClock } from './atmosphere.ts'
+import { createBasin, paintArchitecture, artSheet, finishSheet, tideClock } from './atmosphere.ts'
 import { makeBackdrop } from './backdrop.ts'
 import { makeGlaze } from './glaze.ts'
 import { paintLand } from './materials.ts'
-import { clamp, surveyDensity } from './camera.ts'
+import { clamp, minimumPitch, surveyDensity } from './camera.ts'
 import type { World, Point, District } from './schema.ts'
 import type { Overlay } from './viewer.ts'
 
@@ -18,7 +18,7 @@ const mix = T.MathUtils.lerp
 // map units and the architecture in metres. Convert once, at the root nodes.
 export async function makeSurvey(
   canvas: HTMLCanvasElement,
-  w: World & { extras: string[] },
+  w: World & { extras: string[]; finishes?: boolean; biomes?: boolean },
   overlay: Overlay,
   warn: (s: string) => void,
   onFocus: (id: string) => void,
@@ -92,6 +92,7 @@ export async function makeSurvey(
       (factor * Math.max(w.height, w.width / aspect)) / (2 * Math.tan((vertical * Math.PI) / 360))
     return atlas ? range / distance : 1
   }
+  const tiltLimit = (zoom: number) => (atlas ? minimumPitch(range / zoom) : 0.005)
   const home = (): Orbit => ({
     x: east(w.center[0]),
     y: north(w.center[1]),
@@ -199,19 +200,26 @@ export async function makeSurvey(
   let worldField: T.Texture | undefined
   let loadRegion: (() => void) | undefined
   if (atlas) {
-    const [far, coast, farPigment, art] = await Promise.all([
+    const optionalSheet = (enabled: boolean | undefined, file: string) =>
+      enabled ? new T.TextureLoader().loadAsync('/assets/' + file + '.webp').catch(() => null) : null
+    const [far, coast, farPigment, art, finishes, biomes] = await Promise.all([
       asset('continent'),
       new T.TextureLoader().loadAsync('/assets/continent-field.png'),
       new T.TextureLoader().loadAsync('/assets/continent-pigment.webp'),
       new T.TextureLoader().loadAsync('/assets/paint.webp'),
+      optionalSheet(w.finishes, 'finish'),
+      optionalSheet(w.biomes, 'biomes'),
     ])
     art.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
     artSheet.value = art
+    if (finishes) finishes.anisotropy = art.anisotropy
+    finishSheet.value = finishes
+    if (biomes) biomes.anisotropy = Math.min(4, art.anisotropy)
     worldField = coast
     const lay = (g: T.Group) => {
       g.scale.setScalar(factor)
       g.position.set(east(0), 0, -north(0))
-      paintLand(g, coast, farPigment, factor, atlas.origin, meters)
+      paintLand(g, coast, farPigment, factor, atlas.origin, meters, biomes)
       backdrop.add(g)
     }
     continental = far
@@ -396,6 +404,8 @@ export async function makeSurvey(
       flight = undefined
     }
     const active = moving || pointers.size > 0
+    // A long flight or a burst of input can cross several bands in one frame.
+    view.tilt = clamp(view.tilt, tiltLimit(view.zoom), 1.52)
     const { x, y, z, zoom, tilt, yaw } = view
     const r = range / zoom
     camera.near = Math.max(0.35, r * 0.013)
@@ -478,7 +488,7 @@ export async function makeSurvey(
       mix(north(w.center[1]), north(-55), panSpace),
       mix(north(w.center[1]), north(55), panSpace),
     )
-    target.tilt = clamp(target.tilt, 0.005, 1.52)
+    target.tilt = clamp(target.tilt, tiltLimit(target.zoom), 1.52)
     draw()
   }
   // Intersection of a screen ray with the horizontal plane at the focal
@@ -524,7 +534,7 @@ export async function makeSurvey(
     // The wheel is a dolly. Make only a small reversible pitch correction
     // over the entire range of the atlas; rotation belongs to the user.
     const pitchBias = (v: number) => 0.12 * smooth(Math.log(v), Math.log(fit()), Math.log(8))
-    target.tilt = clamp(target.tilt + pitchBias(prev) - pitchBias(next), 0.005, 1.52)
+    target.tilt = clamp(target.tilt + pitchBias(prev) - pitchBias(next), tiltLimit(next), 1.52)
     target.zoom = next
     if (next < 2.65 && amount < 1) {
       tracking = undefined
@@ -550,11 +560,6 @@ export async function makeSurvey(
     if (atlas && next < 0.16 && amount < 1) {
       // End at the framed chart, with no second ring of empty ocean.
       const approach = clamp((prev - next) / Math.max(1e-6, prev - min), 0, 1)
-      // Raise a low skyline gently over the last two octaves. Base the
-      // blend on progress so a small trackpad delta cannot snap to a new pitch.
-      const lift = (level: number) => 1 - smooth(Math.log(level / min), 0, Math.log(5))
-      const weight = clamp((lift(next) - lift(prev)) / Math.max(1e-6, 1 - lift(prev)), 0, 1)
-      if (target.tilt < 1.095) target.tilt = mix(target.tilt, 1.095, weight)
       target.x = mix(target.x, home().x, approach)
       target.y = mix(target.y, home().y, approach)
       target.z = mix(target.z, 15, approach)
@@ -649,7 +654,10 @@ export async function makeSurvey(
   function turn(a: number) {
     stopFlight()
     if (a) target.yaw += a
-    else target.tilt = target.tilt > 0.97 ? 0.62 : 1.39
+    else {
+      const low = Math.max(0.62, tiltLimit(target.zoom))
+      target.tilt = target.tilt > (low + 1.39) * 0.5 ? low : 1.39
+    }
     move()
   }
   let dragged = 0

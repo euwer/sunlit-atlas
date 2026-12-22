@@ -17,6 +17,9 @@ const plate = z.object({
   source: url,
   credit: name.optional().default(''),
   page: url.optional(),
+  detail: z
+    .tuple([z.number().min(0).max(100), z.number().min(0).max(100), z.number().min(1).max(5)])
+    .optional(),
 })
 const section = z.object({
   id: name,

@@ -132,6 +132,10 @@ export function makePins(layer: HTMLElement, w: World) {
                 tx + half,
                 ty + (m?.side ? (mobile ? 16 : 21) : m ? (mobile ? 25 : 34) : 12),
               ]
+      if (!active && !m && (box[0] < 0 || box[2] > width - 4)) {
+        a.hidden = true
+        continue
+      }
       const collide = obstacles.some(
         ([l, t, r, b]) => box[0] < r && box[2] > l && box[1] < b && box[3] > t,
       )

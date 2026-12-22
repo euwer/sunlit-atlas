@@ -10,7 +10,7 @@ type Basin = {
 const vertex = `
 #include <common>
 #include <shadowmap_pars_vertex>
-varying vec3 world,paint,normalW;
+varying vec3 world,paint,normalW,materialPoint,materialNormal;
 void main(){
  vec4 local=vec4(position,1.);
  vec3 n=normal;
@@ -21,6 +21,10 @@ void main(){
  #endif
  vec4 worldPosition=modelMatrix*local;
  world=worldPosition.xyz;
+ // Mesh coordinates can be quantized. Restore their scale in metres,
+ // keeping the finish on the object when a vessel moves or banks.
+ materialPoint=position*vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz));
+ materialNormal=normal;
  #ifdef USE_COLOR
   paint=color.rgb;
  #else
@@ -53,6 +57,7 @@ function pigmentTile() {
 // Shared across the landscape, flumes, traffic and sky. Time is simulation time.
 export const tideClock = { value: 0 }
 export const artSheet: { value: T.Texture | null } = { value: null }
+export const finishSheet: { value: T.Texture | null } = { value: null }
 const grain = { value: pigmentTile() }
 const sunlight = { value: new T.Vector3(-0.84, 0.68, -0.25) }
 
@@ -147,95 +152,153 @@ const masonry =
   light +
   `
 uniform vec3 base,emission;
-vec3 air(vec3 color,vec3 q,float veil) {
+uniform sampler2D finishArt;
+uniform float roughness;
+varying vec3 materialPoint,materialNormal;
+
+// Mirror inside one swatch. Differentiate the continuous coordinates,
+// then flip each gradient to follow the mirrored surface. The inset grows
+// with the texel footprint to stop a coarse mip picking up its neighbor.
+vec3 swatch(sampler2D sheet,vec2 uv,vec2 corner,vec2 span){
+ vec2 tile=1.-abs(2.*fract(.5*uv)-1.);
+ vec2 flip=1.-2.*mod(floor(uv),2.);
+ vec2 gx=dFdx(uv)*flip;
+ vec2 gy=dFdy(uv)*flip;
+ float footprint=max(length(gx),length(gy));
+ float limit=min(1.,.04/max(.00001,footprint));
+ float pad=min(.065,.003+1.55*footprint);
+ vec2 st=corner+span*clamp(tile,vec2(pad),vec2(1.-pad));
+ return textureGrad(sheet,st,gx*limit*span,gy*limit*span).rgb;
+}
+
+vec3 air(vec3 color,vec3 q,float veil,float shaft) {
  vec3 line=q-cameraPosition;
  vec3 ray=normalize(line);
  float overhead=birdseye();
  float span=max(.1,length(line.xz)+8.*(veil-.5));
  float dust=pow(max(0.,dot(ray,normalize(vec3(-.72,.1,-.56)))),7.);
- // Keep sunlit limestone distinct from the distant shore. The ground and
- // vegetation share this distance scale, including at the water's edge.
- float bank=.265*smoothstep(76.,280.,span)+.152*smoothstep(255.,533.,span)+.19*smoothstep(434.,1150.,span);
- float streaks=brush(q.xy*vec2(.014,.007)+q.z*.005);
- float goldBeam=smoothstep(.292,.642,streaks)*dust*smoothstep(80.,315.,span);
- float weight=(bank+.009*dust+.034*goldBeam)*(1.-.91*overhead);
- vec3 haze=mix(vec3(.472,.609,.706),vec3(.894,.821,.703),dust*.39);
+ // Let the middle planes keep their enamel darks. Compress contrast in
+ // the next bank of buildings toward slate rather than lifting to white.
+ float bank=.338*smoothstep(135.,277.,span)+.115*smoothstep(265.,537.,span)+.158*smoothstep(440.,1150.,span);
+ float weight=bank*(1.-.91*overhead);
+ vec3 haze=mix(vec3(.415,.525,.622),vec3(.816,.767,.68),dust*(.24+.17*shaft));
  return mix(color,haze,weight);
 }
 void main(){
- vec3 N=normalize(normalW);
+ vec3 N=normalize(normalW)*(gl_FrontFacing ? 1. : -1.);
  vec3 V=normalize(cameraPosition-world);
  vec3 L=normalize(sunlight);
  float key=max(0.,dot(N,L));
  float visibility=getShadowMask();
  // Cross the broad planes of stone with cut, mostly vertical brushwork.
- vec2 surface=vec2(world.x*.91+world.z*.71,world.y+.32*world.z);
+ vec3 P=materialPoint;
+ vec2 surface=vec2(P.x*.91+P.z*.71,P.y+.32*P.z);
  float sweep=brush(surface*vec2(.75,.245));
  vec2 dragged=surface*vec2(4.,.95)+.75*sweep;
  float chips=brush(dragged);
  float cuts=smoothstep(.57,.69,.65*chips+.35*sweep);
- float patina=(sweep-.48)*.27+(chips-.5)*.132+.072*cuts;
+ float patina=(sweep-.48)*.233+(chips-.5)*.105+.064*cuts;
  vec3 tint=pow(max(base*paint,vec3(.001)),vec3(.45));
- float gold=smoothstep(.18,.235,metal);
+ float gold=smoothstep(.16,.221,metal);
+ float glass=smoothstep(.085,.108,metal)*(1.-smoothstep(.565,.7,roughness))*(1.-gold);
  float rust=smoothstep(.14,.31,tint.r-tint.g);
  float tile=smoothstep(.008,.113,tint.g-tint.r);
- float lantern=smoothstep(.65,.94,tint.r)*smoothstep(.20,.35,tint.r-tint.b)*(1.-gold);
+ float lantern=smoothstep(.08,.57,emission.r)*smoothstep(.12,.34,tint.r-tint.b);
  float high=smoothstep(3.,46.,world.y);
  float rim=pow(1.-clamp(dot(N,V),0.,1.),4.)*visibility;
- float glint=pow(max(0.,dot(N,normalize(L+V))),27.);
+ float glint=pow(max(0.,dot(N,normalize(L+V))),18.);
  float value=dot(tint,vec3(.29,.57,.14));
  float range=length(cameraPosition-world);
  float matte=(1.-smoothstep(.0,.009,metal))*(1.-smoothstep(9.,27.,range));
  vec3 localTint=tint;
  tint=mix(vec3(value),tint,.94);
- tint+=rust*vec3(.041,.02,-.01)+tile*vec3(-.041,.051,.056);
- // Directional facade and roof projections. Sample only the inside of a
- // swatch even at texture boundaries and use the unwrapped gradients.
- if(textureSize(art,0).x>1){
-    float slope=1.-abs(N.y);
-    float roof=step(.16,N.y)*step(.75,slope+.5)*step(tint.r,tint.b+.04);
-    vec2 grid=vec2(abs(N.x)>abs(N.z)?world.z:world.x,world.y);
-    if(abs(N.y)>.82)grid=world.xz;
-    float section=gold>.35?2.:roof>.35?1.:0.;
-    vec2 u=grid*mix(vec2(.121,.126),vec2(.172,.168),roof);
-    vec2 st=(fract(u)*.943+.028)*vec2(.25,.5)+vec2(section*.25,0.);
-    vec3 surfaceColor=textureGrad(art,st,dFdx(u)*vec2(.25,.5),dFdy(u)*vec2(.25,.5)).rgb;
-    vec2 wear=surface*.031;
-    vec2 span=vec2(.244,.481);
-    float chip=textureGrad(art,vec2(.753,.005)+fract(wear)*span,dFdx(wear)*span,dFdy(wear)*span).r-.47;
-    float dry=dot(surfaceColor,vec3(.3,.55,.15))-mix(mix(.78,.28,roof),.48,gold);
-    tint*=1.+(.55*dry+.245*chip)*(1.-smoothstep(110.,500.,range));
-    tint=mix(tint,surfaceColor,.21*gold+.08*roof);
-    if(gold<.3&&roof<.3&&tint.r>.49&&tint.g>.39)tint=mix(tint,vec3(.893,.87,.777),.36);
+ tint+=rust*vec3(.045,.015,-.005)+tile*vec3(-.015,.026,.031);
+ // Keep courses level across corners. Steep roof planes take the long
+ // axis from their ridge and flatter ones take the overhead projection.
+ vec3 face=abs(normalize(materialNormal));
+ vec2 grid=vec2(face.x>face.z ? P.z : P.x,P.y);
+ if(face.y>max(face.x,face.z))grid=P.xz;
+ float roof=step(.145,N.y)*step(.038,metal)*(1.-step(.16,metal));
+ float panel=roof*max(step(.5,glass),step(.105,localTint.g-localTint.r));
+ float bronze=step(.16,metal);
+ float stone=smoothstep(.002,.009,metal)*(1.-smoothstep(.023,.037,metal))*smoothstep(.64,.8,roughness);
+ float dry=0.;
+ float detail=1.-smoothstep(80.,390.,range);
+ if(textureSize(finishArt,0).x>1){
+    // At full scale each repeat covers eight limestone courses or ten
+    // rows of slate. TextureLoader puts the upper row above v = 0.5.
+    vec2 repeatSize=mix(vec2(5.2,3.8),vec2(3.92,2.95),roof);
+    repeatSize=mix(repeatSize,vec2(2.42,1.8),bronze);
+    repeatSize=mix(repeatSize,vec2(6.32,4.35),panel);
+    vec2 corner=.5*vec2(roof,1.-bronze-panel);
+    vec3 coat=swatch(finishArt,grid/repeatSize,corner,vec2(.5));
+    float mean=mix(mix(.782,.246,roof),.409,bronze);
+    mean=mix(mean,.546,panel);
+    dry=dot(coat,vec3(.27,.59,.14))-mean;
+    float amount=.875*stone+1.04*roof+.856*bronze;
+    tint*=1.+amount*dry*detail;
+    tint=mix(tint,coat,(.06*stone+.084*roof+.19*bronze+.135*panel)*detail);
+ }else if(textureSize(art,0).x>1){
+    vec2 u=grid*mix(vec2(.13,.162),vec2(.219,.232),roof);
+    vec3 coat=swatch(art,u,vec2(.25*(roof+2.*bronze),0.),vec2(.25,.5));
+    dry=dot(coat,vec3(.27,.59,.14))-mix(mix(.78,.28,roof),.48,bronze);
+    tint*=1.+.55*dry*detail;
+    tint=mix(tint,coat,(.19*bronze+.08*roof)*detail);
  }
+ if(textureSize(art,0).x>1){
+    float chip=swatch(art,surface*.053,vec2(.75,0.),vec2(.25,.5)).r-.47;
+    tint*=1.+.243*chip*detail;
+ }
+ float limestone=stone*smoothstep(.43,.76,value);
+ tint=mix(tint,vec3(.885,.848,.729),.2*limestone);
  // Keep the vertex colors of small matte forms. Directional light
  // reflected from the paving reveals their shaded faces and folds.
  tint=mix(tint,localTint,.88*matte);
  // Sky light fills the shaded walls. The clearer, warmer key from the
  // west separates roof planes from the cooler streets below.
- float open=smoothstep(-.16,.83,N.y);
- vec3 bounce=mix(vec3(.316,.367,.454),vec3(.532,.591,.688),high);
- bounce*=.954+.19*open+.10*min(N.y,0.);
- float fill=smoothstep(.11,.77,N.z*.62-N.x*.4)*(.57+.43*high);
- float cloud=smoothstep(.242,.728,brush(world.xz*.014+world.y*.0035));
+ float open=smoothstep(-.19,.8,N.y);
+ vec3 bounce=mix(vec3(.314,.361,.445),vec3(.49,.557,.674),high);
+ bounce*=.925+.209*open+.11*min(N.y,0.);
+ // Project one broad band of cloud shade along the shadow light. The
+ // same break in the clouds runs down the wall and across the roof.
+ vec2 lightPlane=world.xz-world.y*L.xz/L.y;
+ float cloud=smoothstep(.291,.678,brush(lightPlane*vec2(.014,.019)));
+ // Smaller openings in the same cloud cast broken shafts across the
+ // pavement. The bounce off the paving reaches the adjoining wall.
+ float shaft=smoothstep(.443,.655,brush(lightPlane*vec2(.081,.128))+.084*(sweep-.5));
+ float fill=smoothstep(.035,.854,N.z*.694-N.x*.453)*(.52+.48*high);
  // Pale surfaces pick up reflected light from the opposite bank. Weight
  // the broad light by the base pigment, independent of masonry texture.
  float pale=(1.-gold)*smoothstep(.445,.698,value);
- bounce+=vec3(.173,.15,.104)*fill;
- bounce+=vec3(.248,.213,.137)*pale*fill*(.37+.7*cloud);
+ bounce+=vec3(.165,.144,.103)*fill;
+ bounce+=vec3(.322,.27,.164)*pale*fill*(.38+.718*cloud);
+ bounce+=vec3(.24,.18,.097)*shaft*stone*(.22+.56*open+.47*fill);
  float reflected=matte*(.32+.68*smoothstep(-.55,.75,N.z*.72-N.x*.36-N.y*.55));
  bounce+=vec3(.252,.213,.164)*reflected;
- float beam=pow(key,.81)*visibility*(.76+.42*cloud);
- vec3 sun=vec3(1.039,.974,.802)*beam;
+ float beam=pow(key,.81)*visibility*(.683+.482*cloud+.163*shaft);
+ vec3 sun=vec3(1.112,.962,.733)*beam;
  vec3 color=tint*(bounce+sun)*(.967+patina);
- color+=vec3(.022,.026,.057)*(1.-beam);
+ color+=mix(vec3(.025,.025,.048),vec3(.017,.041,.067),open)*(1.-beam);
+ // Glazing reflects the sky above the opposite cornice. Grazing angles
+ // retain more of that light without painting a glow over nearby stone.
+ float facing=clamp(dot(N,V),0.,1.);
+ float elevation=reflect(-V,N).y+.13*dry*detail;
+ float skyView=smoothstep(-.28,.6,elevation);
+ vec3 skyGlass=mix(vec3(.234,.336,.374),vec3(.648,.802,.821),skyView);
+ // The reflected cloud rim slides over curved glazing. Vary its angle
+ // slightly by pane and keep the highlight within the glass silhouette.
+ float glaze=max(glass,.7*panel);
+ float fleck=1.-smoothstep(.028,.206,abs(elevation-.258));
+ float reflection=glaze*(.121+.096*high+.191*(1.-facing))*(.56+.44*visibility);
+ color=mix(color,skyGlass,reflection);
+ color+=vec3(.133,.178,.174)*glaze*fleck*(.44+.56*visibility);
  // Compress highlights before writing to the 8-bit scene buffer, leaving
  // room for the narrow reflection on the sunward edge of raised metal.
  color*=1.-.14*birdseye()*max(0.,N.y);
- float sparkle=glint*(.064+.48*metal)*visibility;
- float chased=.46+.24*cuts+.30*smoothstep(.35,.76,sweep);
- color+=gold*vec3(.265,.156,.051)*chased*(.54+.35*high+.61*beam);
- color+=vec3(.981,.871,.645)*(rim*.27*key+sparkle+.195*lantern);
+ float chased=.45+.21*cuts+.34*smoothstep(.32,.68,sweep+dry*detail);
+ float sparkle=glint*(.035+.213*gold+.244*glaze)*visibility;
+ color+=gold*vec3(.278,.171,.067)*chased*(.21+.215*high+1.12*beam+.27*shaft);
+ color+=vec3(.981,.871,.645)*(rim*.216*key+sparkle+.144*lantern);
  vec3 excess=max(color-.785,vec3(0.));
  color-=excess*excess/(excess+.246);
  float verdigris=smoothstep(.07,.17,metal)*(1.-gold)*smoothstep(.625,.773,sweep-.1*chips);
@@ -250,7 +313,7 @@ void main(){
  #endif
  // Emissive vertex paint is independent of the direction of the sun.
  color+=emission*pow(max(paint*base,vec3(.0001)),vec3(.66))*.74;
- gl_FragColor=vec4(air(color,world,sweep),1.);
+ gl_FragColor=vec4(air(color,world,sweep,shaft),1.);
 }`
 
 const water =
@@ -295,9 +358,22 @@ vec3 chartWater(vec2 p){
  shore=mix(shore,1.,smoothstep(.50,.54,max(abs(uv.x-.5),abs(uv.y-.5))));
  float broad=brush(q*.068+vec2(time*.013,0.));
  vec3 blue=offshore(q*3.1+vec2(time*.022,0.),.85);
- blue=mix(blue*.58,vec3(.21,.32,.366),exp(-shore*shore*2.)*(.46+.47*broad));
- blue+=vec3(.07,.12,.128)*exp(-17.*shore*shore)*broad;
- return blue+smoothstep(.52,.85,brush(q*.105+1.66*broad))*.11;
+ // Glints travel along a fixed current. Fade subpixel flashes at scale.
+ float seaSpan=shore*shore*16.;
+ float shelf=exp(-seaSpan*.53);
+ float eddies=wash(q*.415+vec2(time*.013,0.));
+ vec2 flow=vec2(.91*q.x-.42*q.y,.42*q.x+.91*q.y);
+ vec2 chop=vec2(4.3,9.3)*flow+vec2(.52,-.96)*time+2.9*eddies;
+ float glint=smoothstep(.66,.93,wash(chop)+.14*(eddies-.5));
+ float light=glint*smoothstep(.42,.76,broad)*smoothstep(.12,1.8,seaSpan);
+ blue=mix(blue*.51,vec3(.155,.265,.321),exp(-seaSpan*.151)*(.48+.42*broad));
+ blue+=vec3(.072,.148,.137)*shelf*(.37+.71*eddies);
+ float crest=exp(-seaSpan*3.1)*smoothstep(.28,.62,brush(q*.88));
+ blue+=vec3(.083,.121,.113)*crest*smoothstep(.26,.86,eddies);
+ float chartView=smoothstep(11200.,24800.,cameraPosition.y);
+ blue+=vec3(.268,.317,.302)*light*(1.-.53*chartView);
+ float veil=smoothstep(.513,.866,brush(q*.105+1.66*broad));
+ return blue+vec3(.069,.076,.085)*veil+vec3(.017,.015,.013)*chartView;
 }
 
 void main(){
@@ -323,6 +399,14 @@ void main(){
  float h=brush((p-current)*.105);
  float chop=brush((p-current*.37)*vec2(1.61,8.6)+h*2.7);
  float wave=brush((p-current*.69)*vec2(.41,2.1)+h*1.7+sin(time*.88+p.x*.54)*.28);
+ // At a shallow angle a wave covers many pixels across the channel.
+ // Break long specular streaks into short facets where boats pass the quay.
+ if(d<93.){
+   float nearBank=(1.-smoothstep(42.,93.,d))*(1.-smoothstep(.2,.72,-ray.y));
+   float crossWave=brush((p-current*.51)*vec2(1.48,1.05)+vec2(1.61*h,wave));
+   wave=mix(wave,crossWave,.48*nearBank);
+   chop=mix(chop,crossWave,.25*nearBank);
+ }
  float surf=spray(world);
  float lightness=getShadowMask();
  float upper=mix(smoothstep(height-.6,height,world.y),
@@ -394,6 +478,7 @@ function surface(fragmentShader: string, vertexColors = false) {
       ...T.UniformsUtils.clone(T.UniformsLib.lights),
       grain,
       sunlight,
+      finishArt: finishSheet,
       time: tideClock,
       art: artSheet,
     },
@@ -417,7 +502,11 @@ export function paintArchitecture(model: T.Group) {
         ),
       }
       finish.uniforms.metal = { value: material.metalness ?? 0 }
-      if (material.roughness < 0.55 && material.metalness < 0.05) finish.defines.AERATED = 1
+      finish.uniforms.roughness = { value: material.roughness ?? 1 }
+      // Luminous glass can share a wet surface's roughness. Keep lamp
+      // paint out of the animated streams and their shadow layer.
+      if (material.roughness < 0.55 && material.metalness < 0.05 && !material.emissive?.getHex())
+        finish.defines.AERATED = 1
       return finish
     }
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map(painted) : painted(mesh.material)

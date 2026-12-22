@@ -307,6 +307,11 @@
     linear-gradient(0deg, #020b13dd 0%, #020b1377 47%, #020b1305 92%),
     linear-gradient(90deg, #06111c50, transparent);
 }
+.guide-book .place-scene > img {
+  object-position: var(--crop-x, 50%) var(--crop-y, 50%);
+  transform-origin: var(--crop-x, 50%) var(--crop-y, 50%);
+  scale: var(--crop-scale, 1);
+}
 .guide-book :is(.feature-plate, .place-scene):hover > img {
   transform: scale(1.055);
 }

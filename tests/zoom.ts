@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { chromium, type Page } from 'playwright-core'
 import { route } from '../src/content.ts'
+import { minimumPitch } from '../src/camera.ts'
 import type { World } from '../src/schema.ts'
 
 const url = new URL(process.env.TEST_URL || 'http://127.0.0.1:3000')
@@ -49,6 +50,8 @@ async function changed(page: Page, before: number, direction: 1 | -1) {
   // Both attributes are rounded independently. Their product stays constant
   // when the same perspective camera is used across scales.
   assert(Math.abs(view.range * view.zoom - homeRange) < 1, 'World zoom changed coordinate systems')
+  if (world.survey?.continent)
+    assert(view.pitch >= minimumPitch(view.range) - 0.00001, 'Camera below the distance limit')
   return view
 }
 
@@ -167,6 +170,12 @@ async function orbit(page: Page) {
   }, before.yaw)
   const after = await state(page)
   assert(Math.abs(after.pitch - before.pitch) > 0.2, 'Right drag should change pitch')
+  if (world.survey?.continent && !before.focus) {
+    assert(
+      Math.abs(after.pitch - minimumPitch(after.range)) < 0.00001,
+      'Right drag must stop at the world pitch limit',
+    )
+  }
   assert.equal(after.range, before.range)
   assert.equal(after.center, before.center, 'Orbit panned the map')
   await page.mouse.move(width / 2, height / 2)

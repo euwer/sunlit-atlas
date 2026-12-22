@@ -100,6 +100,8 @@ export const book = z
             name: label,
             track: id.optional(),
             dock: z.enum(['left', 'right']).optional(),
+            previousSlug: id.optional(),
+            viewpointOnly: z.boolean().optional(),
             place: id.optional(),
             point: z.tuple([z.number(), z.number(), z.number()]),
             camera: orbit.optional(),

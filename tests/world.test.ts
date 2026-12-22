@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { matches, escape, article } from '../src/content.ts'
 import { book, place } from '../src/schema.ts'
-import { home, pan, zoomAt, surveyDensity } from '../src/camera.ts'
+import { home, pan, zoomAt, minimumPitch, surveyDensity } from '../src/camera.ts'
 import { readWorld } from '../scripts/world.ts'
 
 const world = readWorld()
@@ -73,4 +73,17 @@ test('4K mode preserves aspect ratio and respects texture size and pixel budget'
   assert(surveyDensity(1280, 720, 1, 2048, false, true, true) * 1280 <= 2048)
   const square = surveyDensity(1440, 1440, 1, 8192, false, false, true)
   assert((1440 * square) ** 2 <= 12000001)
+})
+
+test('pitch limit grows continuously with distance, preserving close skyline views', () => {
+  for (const near of [27, 98, 102, 166, 175]) assert.equal(minimumPitch(near), 0.005)
+  for (const horizon of [4600, 7000, 12500, 29600, 47000]) assert(minimumPitch(horizon) > Math.PI / 3.2)
+  assert(minimumPitch(28500) > 1.21)
+  assert(minimumPitch(28500) < 1.23)
+  assert(minimumPitch(300) < 0.28)
+  assert(minimumPitch(1073) < 0.599)
+  for (let r = 25; r < 75000; r *= 1.005) {
+    const delta = minimumPitch(r * 1.005) - minimumPitch(r)
+    assert(delta >= 0 && delta < 0.003)
+  }
 })
