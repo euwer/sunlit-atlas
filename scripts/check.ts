@@ -12,6 +12,8 @@ import { output, readWorld, root } from './world.ts'
 
 const MiB = 1024 ** 2
 const budgets = {
+  civic: { triangles: 130000, bytes: 4 * MiB },
+  approach: { triangles: 50000, bytes: 2 * MiB },
   district: { triangles: 74_999, bytes: 3 * MiB - 1 },
   relief: { triangles: 350_000, bytes: 5 * MiB },
   detail: { triangles: 1_250_000, bytes: 15 * MiB },
@@ -88,7 +90,12 @@ export async function checkModel(bytes: Uint8Array, role: Role) {
   assert(triangles, 'Empty scene')
   // getBounds applies parent transforms and dequantizes packed positions.
   const { min, max } = getBounds(scene)
-  const [east, up, north] = role === 'district' ? [90, 90, 70] : [100, 55, 55]
+  const [east, up, north] =
+    role === 'approach'
+      ? [180, 90, 160]
+      : role === 'district' || role === 'civic'
+        ? [90, 90, 70]
+        : [100, 55, 55]
   assert(
     [east, up, north].every(
       (extent, i) => min[i] >= -extent - 0.01 && max[i] <= extent + 0.01 && min[i] <= max[i],
@@ -142,12 +149,13 @@ function models(world: World) {
   for (const role of ['landmarks', 'groves'] as const) {
     if (existsSync(join(root, 'assets', role + '.glb'))) files.set(role + '.glb', role)
   }
-  for (const { id } of world.districts) {
+  for (const { id, approach } of world.districts) {
     assert(
       !['relief', 'detail', 'landmarks', 'groves'].includes(id),
       `Reserved district filename: ${id}.glb`,
     )
-    files.set(id + '.glb', 'district')
+    files.set(id + '.glb', world.survey ? 'civic' : 'district')
+    if (approach) files.set(approach + '.glb', 'approach')
   }
   return files
 }

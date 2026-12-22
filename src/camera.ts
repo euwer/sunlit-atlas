@@ -3,8 +3,15 @@ export const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.ma
 export type View = { x: number; y: number; z: number; zoom: number; yaw: number; tilt: number }
 export function home(w: World, d?: District): View {
   return d
-    ? { x: 0, y: 0, z: d.target, zoom: 1, yaw: 0.17, tilt: 0.66 }
-    : { x: w.center[0], y: w.center[1], z: 0, zoom: 1, yaw: 0, tilt: 1.1 }
+    ? {
+        x: 0,
+        y: d.canal ? 3 : 0,
+        z: d.target,
+        zoom: 1,
+        yaw: d.canal ? 0.21 : 0.17,
+        tilt: d.canal ? 0.28 : 0.66,
+      }
+    : { x: w.center[0], y: w.center[1], z: 0, zoom: 1, yaw: 0, tilt: 1.31 }
 }
 export function scale(w: World, d: District | undefined, width: number, height: number) {
   // A portrait overview leaves vertical room for the index and place sheet.
@@ -28,7 +35,7 @@ export function constrain(view: View, district: boolean) {
     vertical = district ? 70 : 55
   view.x = clamp(view.x, -bound, bound)
   view.y = clamp(view.y, -vertical, vertical)
-  view.tilt = clamp(view.tilt, 0.25, 1.56)
+  view.tilt = clamp(view.tilt, 0.11, 1.56)
 }
 export function ease(view: View, target: View, amount: number) {
   let moving = false

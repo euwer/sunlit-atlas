@@ -1,0 +1,361 @@
+/* Cartographer's tools */
+#atlas {
+  --brass: #c9a567;
+  --lit: #f7dda1;
+  --ink: #040e18;
+  --inlay: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 12'%3E%3Cpath fill='%2379613d' d='M0 6l14-1 3 1-3 1zm44 0L30 5l-3 1 3 1z'/%3E%3Cpath fill='none' stroke='%23a07b43' d='M17 6l5-5 5 5-5 5z'/%3E%3Cpath fill='%23d9b677' d='M20 6l2-2 2 2-2 2z'/%3E%3C/svg%3E");
+}
+
+#atlas :is(header, #modes, #controls, #foot, #visiting) :is(button, a) {
+  position: relative;
+  color: var(--brass);
+  transition:
+    color 160ms ease-out,
+    background-color 160ms ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+#atlas :is(header, #modes, #controls, #foot, #visiting) :is(button, a):is(:hover, :focus-visible) {
+  color: var(--lit);
+  background-color: #e4c38012;
+}
+#atlas :is(header, #modes, #controls, #foot, #visiting) button:active {
+  background-color: #e4c38024;
+}
+#atlas :is(header, #modes, #controls, #foot, #visiting) :focus-visible {
+  outline: 2px solid var(--lit);
+  outline-offset: -3px;
+}
+#atlas :is(.tools, #modes, #controls, #visiting) .icon {
+  position: relative;
+  width: 22px;
+  height: 22px;
+}
+#atlas #controls .icon {
+  width: 20px;
+  height: 20px;
+}
+#atlas #modes button[aria-pressed='true'] {
+  box-shadow: none;
+  background: transparent;
+  color: var(--lit);
+}
+#atlas #labels[aria-pressed='false'] {
+  color: #aa997a;
+}
+
+/* Preserve the full touch area while cutting the corners of the visible face. */
+#visiting {
+  --cut: 14px;
+  padding: 6px;
+  gap: 8px;
+  background: none;
+  border: none;
+  box-shadow: none;
+  filter: drop-shadow(0 5px 8px #01070dab);
+}
+#visiting::before,
+#visiting::after {
+  position: absolute;
+  content: '';
+  pointer-events: none;
+  inset: 0;
+  z-index: -1;
+  clip-path: polygon(
+    var(--cut) 0,
+    calc(100% - var(--cut)) 0,
+    100% var(--cut),
+    100% calc(100% - var(--cut)),
+    calc(100% - var(--cut)) 100%,
+    var(--cut) 100%,
+    0 calc(100% - var(--cut)),
+    0 var(--cut)
+  );
+  background: linear-gradient(
+    90deg,
+    #846334,
+    #ecc888 14%,
+    #94703a 26%,
+    #d3b16d 50%,
+    #94703a 74%,
+    #ecc888 86%,
+    #846334
+  );
+}
+#visiting::after {
+  --cut: 13px;
+  inset: 1px;
+  background:
+    var(--inlay) center top / 36px auto no-repeat,
+    var(--inlay) center bottom / 36px auto no-repeat,
+    linear-gradient(#132331, #06111c 48%, #030b13);
+}
+#visiting button {
+  min-width: 48px;
+  height: 44px;
+}
+#visiting button::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  width: 36px;
+  height: 10px;
+  transform: rotate(90deg);
+  background: var(--inlay) center / contain no-repeat;
+}
+#visiting #left::before {
+  left: calc(100% - 14px);
+}
+#visiting #right::before {
+  right: calc(100% - 14px);
+}
+#visiting #stop {
+  color: #f1e4c7;
+  min-width: 232px;
+  padding: 0 24px;
+  height: 44px;
+  appearance: none;
+  font: 600 16px/1.2 var(--body, Source, sans-serif);
+  text-overflow: ellipsis;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath fill='%23d8b06d' d='M0 0l6 3.5L12 0 6 8z'/%3E%3C/svg%3E")
+    right 8px center no-repeat;
+}
+#visiting #stop:is(:hover, :focus-visible) {
+  color: var(--lit);
+}
+
+/* Twelve buttons plus a fixed compass cap and four clearances. */
+@media (min-width: 721px) and (min-height: 491px) {
+  #atlas {
+    --step: clamp(32px, calc((100dvh - 136px) / 12), 48px);
+    --cap: 64px;
+    --gap: 16px;
+    --foot: 8px;
+  }
+  @media (max-height: 620px) {
+    #atlas {
+      --step: calc((100dvh - 100px) / 12);
+      --cap: 48px;
+      --gap: 12px;
+      --foot: 4px;
+    }
+  }
+  #atlas header {
+    background: linear-gradient(90deg, #07111bfa, #020a12f7 85%, #101a22f7);
+    border: 0;
+    box-shadow: 4px 0 16px #01081245;
+  }
+  #atlas header::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 1px;
+    background: linear-gradient(#dfb96e, #755c39 18%, #403827 50%, #755c39 88%, #dfb96e);
+  }
+  #brand {
+    height: var(--cap);
+  }
+  #brand img {
+    width: 34px;
+    height: 34px;
+  }
+  #atlas :is(.tools, #modes, #controls, #foot) :is(button, a) {
+    height: var(--step);
+  }
+  #modes {
+    top: calc(var(--cap) + var(--step) * 2 + var(--gap));
+  }
+  #foot {
+    bottom: var(--foot);
+  }
+  #foot a {
+    line-height: 1.15;
+    gap: 1px;
+  }
+  #foot a .icon {
+    width: 16px;
+    height: 16px;
+  }
+  #controls {
+    bottom: calc(var(--foot) + var(--step) * 2 + var(--gap));
+    gap: var(--gap);
+  }
+  #controls .glass {
+    position: relative;
+  }
+  #modes::before,
+  #foot::before,
+  #atlas:not(.district) #controls .glass:first-of-type::before {
+    position: absolute;
+    content: '';
+    width: 100%;
+    height: var(--gap);
+    top: calc(-1 * var(--gap));
+    background: var(--inlay) center / 40px auto no-repeat;
+  }
+  #modes button[aria-pressed='true']::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 48'%3E%3Cpath fill='%231a2732' stroke='%23a88651' d='M28 1 51 24 28 47 5 24z'/%3E%3Cpath fill='none' stroke='%237c633e' d='M20 13l8-8 8 8m0 22-8 8-8-8M14 9 2 21v6l12 12M42 9l12 12v6L42 39'/%3E%3Cpath fill='%23e3be78' d='M1 24l5-4 4 4-4 4zm54 0-5-4-4 4 4 4z'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  #atlas #modes button[aria-pressed='true'] .icon {
+    width: min(20px, var(--step) * 0.46);
+    height: min(20px, var(--step) * 0.46);
+  }
+}
+
+/* Keep the accessible name and its visual hint in sync. */
+#search {
+  --shortcut: ' (/)';
+}
+#plus {
+  --shortcut: ' (+)';
+}
+#minus {
+  --shortcut: ' (−)';
+}
+#reset {
+  --shortcut: ' (Home)';
+}
+#visiting #left {
+  --shortcut: ' (Q)';
+}
+#visiting #right {
+  --shortcut: ' (E)';
+}
+#atlas :is(header, #controls, #modes, #foot, #visiting) button[aria-label]::after {
+  content: attr(aria-label) var(--shortcut, '');
+  position: absolute;
+  left: calc(100% + 10px);
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 6px 14px;
+  color: #f3e7d0;
+  background: var(--ink);
+  border: 1px solid #977749;
+  font: 600 15px/1.4 var(--body, Source, sans-serif);
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+#atlas #visiting button[aria-label]::after {
+  left: auto;
+  bottom: calc(100% + 14px);
+}
+#atlas :is(header, #controls, #modes, #foot, #visiting) button[aria-label]:focus-visible::after {
+  opacity: 1;
+}
+@media (hover: hover) {
+  #atlas :is(header, #controls, #modes, #foot, #visiting) button[aria-label]:hover::after {
+    transition-delay: 180ms;
+    opacity: 1;
+  }
+}
+
+@media (max-width: 720px), (max-height: 490px) {
+  #atlas {
+    --dock: calc(36px + env(safe-area-inset-bottom));
+  }
+  #atlas header {
+    height: auto;
+    bottom: auto;
+    padding: calc(8px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 8px
+      max(8px, env(safe-area-inset-left));
+  }
+  #atlas :is(#brand, .tools, #modes, #controls) {
+    border: 1px solid #927343;
+    background: #04101bf7;
+    box-shadow: 0 3px 8px #01070d66;
+  }
+  #brand {
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+  }
+  #atlas header button[aria-label]::after {
+    top: calc(100% + 8px);
+    left: 0;
+  }
+  #atlas header .tools button[aria-label]::after {
+    left: auto;
+    right: 0;
+  }
+  #modes {
+    gap: 0;
+    bottom: var(--dock);
+  }
+  #modes button {
+    gap: 4px;
+    flex-direction: column;
+    width: min(29vw, 100px);
+    height: 56px;
+    font: 600 14px/1.1 var(--body, Source, sans-serif);
+  }
+  #modes button span {
+    display: block;
+  }
+  #atlas #modes button[aria-pressed='true'] {
+    background: #1d2831;
+  }
+  #modes button[aria-pressed='true']::before {
+    content: '';
+    position: absolute;
+    top: -6px;
+    width: 44px;
+    height: 12px;
+    background: var(--inlay);
+  }
+  #atlas :is(#modes, #foot) button[aria-label]::after {
+    display: none;
+  }
+  #controls {
+    right: max(8px, env(safe-area-inset-right));
+    bottom: calc(var(--dock) + 70px);
+  }
+  #controls button {
+    width: 44px;
+    height: clamp(28px, (100dvh - var(--dock) - 138px - env(safe-area-inset-top)) / 5, 44px);
+  }
+  #atlas #controls button[aria-label]::after {
+    left: auto;
+    right: calc(100% + 10px);
+  }
+  #foot {
+    width: 100%;
+    justify-content: center;
+    background: linear-gradient(transparent, #02080ff2 16px);
+    padding: 8px 0 env(safe-area-inset-bottom);
+    pointer-events: none;
+  }
+  #atlas #foot :is(button, a) {
+    pointer-events: auto;
+    color: #e7cd98;
+    height: 36px;
+  }
+  #visiting {
+    bottom: var(--dock);
+    width: min(96vw, 372px);
+  }
+  #visiting #stop {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+  }
+  #atlas #visiting #left[aria-label]::after {
+    left: 0;
+  }
+  #atlas #visiting #right[aria-label]::after {
+    right: 0;
+  }
+}
+
+@media (max-width: 360px) {
+  #visiting button {
+    min-width: 44px;
+  }
+  #visiting #stop {
+    padding: 0 16px;
+    font-size: 14px;
+    background-position: right 2px center;
+  }
+}

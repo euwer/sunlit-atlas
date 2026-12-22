@@ -1,0 +1,277 @@
+// Run with `node tests/zoom.ts` against a served survey world.
+import assert from 'node:assert/strict'
+import { chromium, type Page } from 'playwright-core'
+import { route } from '../src/content.ts'
+import type { World } from '../src/schema.ts'
+
+const url = new URL(process.env.TEST_URL || 'http://127.0.0.1:3000')
+const response = await fetch(new URL('/world.json', url))
+assert(response.ok, 'Cannot fetch world.json: ' + response.status)
+const world = (await response.json()) as World & { survey?: { meters: number; range: number } }
+assert(world.survey && world.survey.meters > 0 && world.survey.range > 0, 'Expected a survey world')
+const homeRange = world.survey.range
+for (const district of world.districts)
+  assert(world.places.find((p) => p.id === district.id)?.point, 'Missing anchor for ' + district.id)
+const first = world.districts[0]
+assert(first?.stops.length, 'The first district must have a viewpoint')
+const anchor = world.places.find((p) => p.id === first.id)!
+const pin = '#pins .major[href="' + route(anchor) + '"]'
+const asset = '/assets/' + first.id + '.glb'
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
+  args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+})
+
+async function state(page: Page) {
+  return page.locator('#view').evaluate(({ dataset }) => ({
+    zoom: Number(dataset.zoom),
+    range: Number(dataset.range),
+    loaded: (dataset.loaded || '').split(',').filter(Boolean),
+    focus: dataset.focus,
+  }))
+}
+
+// Require a new frame as well as a stationary camera. A Playwright input
+// can finish before the browser delivers the corresponding event.
+async function changed(page: Page, before: number, direction: 1 | -1) {
+  await page.waitForFunction(
+    ({ before, direction }) => {
+      const data = document.querySelector<HTMLCanvasElement>('#view')?.dataset
+      return data?.moving === 'false' && (Number(data.zoom) - before) * direction > 0
+    },
+    { before, direction },
+  )
+  const view = await state(page)
+  assert(Number.isFinite(view.range) && view.range > 0, 'Invalid camera distance')
+  // Both attributes are rounded independently. Their product stays constant
+  // when the same perspective camera is used across scales.
+  assert(Math.abs(view.range * view.zoom - homeRange) < 1, 'World zoom changed coordinate systems')
+  return view
+}
+
+async function keyboard(page: Page) {
+  await page.focus('#view')
+  const start = await state(page)
+  await page.keyboard.press('+')
+  const closer = await changed(page, start.zoom, 1)
+  for (let i = 0; i < 5; i++) await page.keyboard.press('-')
+  await page.waitForFunction(() => {
+    const data = document.querySelector<HTMLCanvasElement>('#view')?.dataset
+    return data?.moving === 'false' && Number(data.zoom) === 0.58
+  })
+  const view = await state(page)
+  assert.equal(view.zoom, 0.58, 'Zoom out must extend past the overview')
+  await page.keyboard.press('Home')
+  const reset = await changed(page, view.zoom, 1)
+  assert.equal(reset.zoom, 1)
+  assert.equal(reset.focus, '')
+}
+
+async function pinch(page: Page) {
+  const session = await page.context().newCDPSession(page)
+  const gesture = async (from: number, to: number) => {
+    const points = (r: number) => [
+      { x: 195 - r, y: 380, id: 1 },
+      { x: 195 + r, y: 380, id: 2 },
+    ]
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(from) })
+    for (const r of [(from + to) / 2, to])
+      await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(r) })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  const start = await state(page)
+  await gesture(54, 92)
+  const near = await changed(page, start.zoom, 1)
+  await gesture(92, 54)
+  const far = await changed(page, near.zoom, -1)
+  assert(near.range < start.range && far.range > near.range)
+  assert.equal(await page.evaluate(() => visualViewport?.scale), 1, 'The browser itself zoomed')
+}
+
+async function approach(page: Page) {
+  const overview = await state(page)
+  assert.equal(overview.zoom, 1)
+  await page.locator(pin + ' .seal').hover()
+  await page.mouse.wheel(0, -320)
+  let view = await changed(page, overview.zoom, 1)
+  assert(view.zoom < 2 && view.range < overview.range)
+  assert(await page.isVisible(pin), 'District label disappeared before zoom 2')
+  const { width, height } = page.viewportSize()!
+  await page.mouse.move(width / 2, height / 2)
+  for (let i = 0; i < 2; i++) {
+    const previous = view
+    await page.mouse.wheel(0, -320)
+    view = await changed(page, previous.zoom, 1)
+    assert(view.range < previous.range, 'Camera pulled back while zooming in')
+  }
+  assert(view.zoom > 5.5, 'World zoom reset on entering the district')
+  assert(!(await page.isVisible(pin)), 'Overview label occludes the district')
+}
+
+async function district(page: Page) {
+  await approach(page)
+  await page.waitForFunction((id) => {
+    const data = document.querySelector<HTMLCanvasElement>('#view')?.dataset
+    return data?.focus === id && data.loaded?.split(',').includes(id) && data.moving === 'false'
+  }, first.id)
+  await page.locator('#stop').waitFor()
+  assert.equal(await page.locator('#leave').count(), 0)
+  assert.equal(await page.getByRole('button', { name: /back to (the )?map/i }).count(), 0)
+  return state(page)
+}
+
+async function roundTrip(page: Page, requests: string[]) {
+  const near = await district(page)
+  await page.selectOption('#stop', { label: first.stops[0].name })
+  assert.equal(await page.locator('#stop option:checked').textContent(), first.stops[0].name)
+  let view = await changed(page, near.zoom, 1)
+  assert(view.range < near.range, 'Choosing a viewpoint did not approach it')
+  const { width, height } = page.viewportSize()!
+  await page.mouse.move(width / 2, height / 2)
+  for (let i = 0; i < 10 && view.zoom > 1.2; i++) {
+    await page.mouse.wheel(0, 320)
+    const next = await changed(page, view.zoom, -1)
+    assert(next.range > view.range, 'Camera moved closer while zooming out')
+    view = next
+  }
+  assert(view.zoom <= 1.2 && !view.focus, 'Wheel could not leave the district')
+  await page.locator('#stop').waitFor({ state: 'hidden' })
+  for (const id of near.loaded) assert(view.loaded.includes(id), 'Evicted on zoom out: ' + id)
+  await keyboard(page)
+  const again = await district(page)
+  for (const id of near.loaded) assert(again.loaded.includes(id), 'Missing on re-entry: ' + id)
+  assert(requests.includes(asset), 'No request for the district mesh')
+  assert.equal(
+    requests.length,
+    new Set(requests).size,
+    'A mesh was fetched again: ' + requests.join(', '),
+  )
+}
+
+async function run(mode: 'desktop' | 'touch' | 'missing') {
+  const mobile = mode === 'touch'
+  const context = await browser.newContext({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1152, height: 720 },
+    hasTouch: mobile,
+    isMobile: mobile,
+    reducedMotion: mode === 'desktop' ? 'no-preference' : 'reduce',
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(30000)
+  const requests: string[] = []
+  const errors: string[] = []
+  const warnings: string[] = []
+  page.on('pageerror', (err) => errors.push(err.message))
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return
+    if (mode === 'missing' && m.location().url === new URL(asset, url).href && m.text().includes('503'))
+      return
+    errors.push(m.text())
+  })
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname
+    if (path.endsWith('.glb')) requests.push(path)
+  })
+  if (mode === 'missing') {
+    // Streaming can fail before the first frame, and the notice is transient.
+    await page.exposeFunction('recordWarning', (text: string) => warnings.push(text))
+    await page.addInitScript(() => {
+      const record = (window as Window & { recordWarning?: (text: string) => void }).recordWarning
+      new MutationObserver(() => {
+        const status = document.querySelector('#message')
+        if (status?.textContent && /unavailable|failed|unable|could not/i.test(status.textContent))
+          record?.(status.textContent)
+      }).observe(document, { childList: true, subtree: true })
+    })
+    await page.route(
+      (u) => u.pathname === asset,
+      (r) => r.fulfill({ status: 503, body: '' }),
+    )
+  }
+  try {
+    await page.goto(url.href)
+    await page.waitForSelector('#view[data-rendered="true"][data-moving="false"]')
+    const probe = await page.evaluateHandle(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>('#view')!
+      const atlas = document.getElementById('atlas')!
+      const faults = new Set<string>()
+      const timings: number[] = []
+      let movingFrames = 0
+      let wheel: { at: number; zoom?: string } | undefined
+      window.addEventListener(
+        'wheel',
+        () => {
+          wheel = { at: performance.now(), zoom: canvas.dataset.zoom }
+        },
+        { capture: true, passive: true },
+      )
+      // The renderer publishes data-zoom in its frame callback. Observe
+      // that commit directly, without counting an extra frame of polling.
+      new MutationObserver(() => {
+        if (wheel && canvas.dataset.zoom !== wheel.zoom) {
+          timings.push(performance.now() - wheel.at)
+          wheel = undefined
+        }
+        if (canvas.dataset.moving === 'true') movingFrames++
+      }).observe(canvas, { attributes: true, attributeFilter: ['data-zoom'] })
+      const frame = () => {
+        if (!canvas.isConnected || document.querySelectorAll('canvas').length !== 1)
+          faults.add('Canvas replaced or duplicated')
+        for (const el of [atlas, canvas]) {
+          const css = getComputedStyle(el)
+          if (css.opacity !== '1' || css.display === 'none' || css.visibility !== 'visible')
+            faults.add(el.id + ' faded or disappeared')
+        }
+        requestAnimationFrame(frame)
+      }
+      frame()
+      return () => ({ faults: [...faults], timings, movingFrames })
+    })
+    if (mode === 'touch') await pinch(page)
+    else if (mode === 'desktop') await roundTrip(page, requests)
+    else {
+      await approach(page)
+      assert(requests.includes(asset))
+      assert(warnings.length, 'No status message after district download failed')
+      assert(!(await state(page)).loaded.includes(first.id))
+      await page.focus('#view')
+      await page.keyboard.press('Home')
+      await page.waitForSelector('#view[data-zoom][data-moving="false"]')
+      await page.locator(pin).waitFor()
+      await keyboard(page)
+    }
+    const { faults, timings, movingFrames } = await probe.evaluate((read) => read())
+    assert.deepEqual(faults, [])
+    assert.deepEqual(errors, [])
+    if (mode === 'desktop') {
+      assert(movingFrames > 0, 'Normal motion did not animate')
+      assert(timings.length >= 6, 'Incomplete wheel timing samples')
+      console.log(
+        'Wheel event to first frame publishing a changed zoom (ms)',
+        timings.map((t) => +t.toFixed(1)),
+      )
+    }
+    console.log(mode, 'passed', requests)
+  } catch (error) {
+    console.error(
+      mode,
+      await page
+        .locator('#view')
+        .getAttribute('data-zoom', { timeout: 500 })
+        .catch(() => null),
+      requests,
+      errors,
+    )
+    throw error
+  } finally {
+    await context.close()
+  }
+}
+
+try {
+  await run('desktop')
+  await run('touch')
+  await run('missing')
+} finally {
+  await browser.close()
+}

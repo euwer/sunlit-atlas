@@ -21,5 +21,10 @@ for step in range(1,51,2):
     obstruction=np.roll(elevation,(step//2,step),(0,1))-elevation-step/9*.78
     shade=np.maximum(shade,obstruction)
 light=1-.61*nd.gaussian_filter(np.clip(shade*1.65,0,1),1.25)
-channels=np.stack([shelf,light,np.clip(elevation/10,0,1)],axis=-1)
+if '--survey' in sys.argv:
+    # The city material reads shelf distance and a low-frequency shadow
+    # coefficient only. Quantizing the latter keeps the PNG inexpensive.
+    channels=np.stack([shelf,np.round(light*12)/12,np.zeros_like(light)],axis=-1)
+else:
+    channels=np.stack([shelf,light,np.clip(elevation/10,0,1)],axis=-1)
 Image.fromarray(np.round(255*channels).astype('uint8')).save(sys.argv[2],optimize=True)

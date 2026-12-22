@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { makeGlaze } from './glaze.ts'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'meshoptimizer/decoder'
 import { paintLand, ocean } from './materials.ts'
@@ -14,10 +15,16 @@ export type Overlay = (
 
 export async function makeView(
   canvas: HTMLCanvasElement,
-  w: World & { extras: string[] },
+  w: World & { extras: string[]; pigment?: boolean },
   overlay: Overlay,
   warn: (s: string) => void,
+  onFocus: (id: string) => void = () => {},
 ) {
+  if (window.atlasPack) {
+    const assets = window.atlasPack.assets
+    T.DefaultLoadingManager.setURLModifier((url) => assets[url] || url)
+  }
+  if (w.survey) return (await import('./survey.ts')).makeSurvey(canvas, w, overlay, warn, onFocus)
   const motion = matchMedia('(prefers-reduced-motion: reduce)')
   const small = matchMedia('(max-width: 720px)')
   const gl = new T.WebGLRenderer({
@@ -30,6 +37,8 @@ export async function makeView(
   gl.shadowMap.type = T.PCFShadowMap
   gl.shadowMap.autoUpdate = false
   const scene = new T.Scene()
+  const renderStudy = makeGlaze(gl)
+  const perspective = new T.PerspectiveCamera(40, 1, 0.35, 1400)
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 1200)
   const sun = new T.DirectionalLight(0xffefd4, 2.7)
   sun.position.set(-100, 160, -80)
@@ -49,12 +58,14 @@ export async function makeView(
   scene.add(sun, new T.HemisphereLight(0xfff8ec, 0x849fbd, 1.9))
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   const asset = async (name: string) => (await loader.loadAsync('/assets/' + name + '.glb')).scene
-  const [field, low] = await Promise.all([
+  const [field, low, pigment] = await Promise.all([
     new T.TextureLoader().loadAsync('/assets/field.png'),
     asset('relief'),
+    w.pigment ? new T.TextureLoader().loadAsync('/assets/pigment.webp').catch(() => null) : null,
   ])
   const map = new T.Group()
-  paintLand(low, field)
+  if (pigment) pigment.anisotropy = 4
+  paintLand(low, field, pigment)
   map.add(low, ocean(field))
   scene.add(map)
   scene.background = new T.Color('#102e3d')
@@ -89,10 +100,14 @@ export async function makeView(
       .then((g) => {
         if (name === 'detail') {
           detail = g
-          paintLand(g, field)
+          paintLand(g, field, pigment)
         } else {
           g.traverse((o) => {
-            if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = true
+            if (o instanceof T.Mesh) {
+              o.castShadow = o.receiveShadow = true
+              const surface = o.material as T.MeshStandardMaterial
+              surface.color.multiplyScalar(0.62)
+            }
           })
           extras.set(name, g)
         }
@@ -131,8 +146,12 @@ export async function makeView(
     const dt = last ? Math.max(1, now - last) : 16
     last = now
     const moving = ease(view, target, motion.matches || dt > 115 ? 1 : 1 - Math.exp(-dt / 61))
-    const { x, y, z, zoom, yaw, tilt } = view
+    const { x, y, z, zoom, yaw } = view
+    const tilt = district
+      ? view.tilt
+      : Math.max(0.66, view.tilt - Math.min(0.53, Math.max(0, zoom - 1) * 0.22))
     const radius = 350 * Math.cos(tilt)
+    canvas.parentElement!.classList.toggle('nearby', !district && zoom > (small.matches ? 3 : 1.75))
     camera.position.set(
       x + Math.sin(yaw) * radius,
       z + 350 * Math.sin(tilt),
@@ -154,7 +173,7 @@ export async function makeView(
         low.visible = !detail.visible
       }
       for (const name of w.extras) {
-        const show = zoom > (name === 'landmarks' ? 1.12 : small.matches ? 3.5 : 1.55)
+        const show = zoom > (name === 'landmarks' ? 1.38 : small.matches ? 5 : 4.5)
         if (show) stream(name)
         const g = extras.get(name)
         if (g) {
@@ -192,8 +211,21 @@ export async function makeView(
       camera.top += pad
       camera.bottom -= pad
       camera.updateProjectionMatrix()
-      gl.render(scene, camera)
-      painted = { ...view }
+      if (district?.canal) {
+        perspective.aspect = width / height
+        perspective.fov = height > width ? 56 : 42
+        const range = 120 / zoom
+        const radius = range * Math.cos(tilt)
+        perspective.position.set(
+          x + Math.sin(yaw) * radius,
+          z + range * Math.sin(tilt),
+          -y + Math.cos(yaw) * radius,
+        )
+        perspective.lookAt(x, z, -y)
+        perspective.updateProjectionMatrix()
+        renderStudy(scene, perspective)
+      } else gl.render(scene, camera)
+      painted = { ...view, tilt }
     }
     canvas.dataset.rendered = 'true'
     canvas.dataset.moving = String(moving)
@@ -204,6 +236,11 @@ export async function makeView(
   }
   function move(instant = false) {
     constrain(target, !!district)
+    if (district?.canal) {
+      target.tilt = Math.min(1.05, Math.max(0.115, target.tilt))
+      target.x = Math.min(52, Math.max(-52, target.x))
+      target.y = Math.min(46, Math.max(-50, target.y))
+    }
     if (instant) Object.assign(view, target)
     draw()
   }
@@ -217,11 +254,15 @@ export async function makeView(
   }
   function focus([x, y]: Point, zoomLevel: number, z = 0) {
     target = { ...home(w, district), x, y, z, zoom: zoomLevel }
+    if (district?.canal) {
+      target.tilt = 0.38
+      target.yaw = x > 0 ? -0.28 : 0.26
+    }
     // Keep the focused point clear of the article sheet.
     if (!district)
       pan(
         target,
-        small.matches ? 0 : Math.min(211, width * 0.219),
+        small.matches ? 0 : -Math.min(196, width * 0.14),
         small.matches ? -height * 0.17 : 0,
         base * target.zoom,
       )
@@ -241,13 +282,17 @@ export async function makeView(
     let next: T.Group | undefined
     if (d) {
       try {
-        next = cache.get(d.id) ?? (await asset(d.id))
+        next = cache.get(d.id)
+        if (!next) {
+          const loaded = await asset(d.id)
+          next = loaded
+          cache.set(d.id, next)
+        }
       } catch (error) {
         if (ticket !== request) return false
         throw error
       }
       if (ticket !== request) return false
-      cache.set(d.id, next)
     }
     horizon.visible = !!d?.water
     if (d?.water) {
@@ -257,9 +302,11 @@ export async function makeView(
     if (model) scene.remove(model)
     model = next
     sun.castShadow = !!model
+    if (d?.canal) sun.position.set(-138, 170, -126)
+    else sun.position.set(-100, 160, -80)
     if (model) {
       model.traverse((o) => {
-        if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = true
+        if (!d?.canal && o instanceof T.Mesh) o.castShadow = o.receiveShadow = true
       })
       scene.add(model)
       gl.shadowMap.needsUpdate = true

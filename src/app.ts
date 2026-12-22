@@ -1,16 +1,32 @@
 import { article, credits, escape as e, list, matches, route } from './content.ts'
-import { icon, compass } from './icons.ts'
+import { icon, navIcon, compass } from './icons.ts'
 import { makePins } from './pins.ts'
 import type { World, Place, District } from './schema.ts'
 import type { Viewer } from './viewer.ts'
 
+declare global {
+  interface Window {
+    atlasPack?: { world: World & { extras: string[] }; assets: Record<string, string>; sun: string }
+  }
+}
+const pack = window.atlasPack
+function currentURL() {
+  return pack
+    ? new URL(location.hash.startsWith('#/') ? location.hash.slice(1) : '/', 'https://atlas.invalid')
+    : new URL(location.href)
+}
+function navigateTo(url: string, push = false) {
+  const path = pack ? '#' + url : url
+  if (push) history.pushState(null, '', path)
+  else history.replaceState(null, '', path)
+}
 function get<T extends HTMLElement = HTMLElement>(query: string) {
   return document.querySelector<T>(query)!
 }
 const button = (id: string, title: string, glyph: string, show = false) =>
-  `<button id="${id}" title="${title}" aria-label="${title}">${icon(glyph)}${show ? '<span>' + title + '</span>' : ''}</button>`
+  `<button id="${id}" aria-label="${title}">${navIcon(glyph)}${show ? '<span>' + title + '</span>' : ''}</button>`
 const source = (w: World) =>
-  `<a href="${e(w.source)}" target="_blank" rel="noopener">Source ${icon('out')}</a>`
+  `<a href="${e(w.source)}" target="_blank" rel="noopener">Source ${navIcon('out')}</a>`
 async function start() {
   if (location.hash === '#index' || location.search.includes('read=1')) {
     document
@@ -23,15 +39,16 @@ async function start() {
     return
   }
   const viewerModule = import('./viewer.ts')
-  const w: World & { extras: string[] } = await fetch('/world.json').then((r) => r.json())
+  const w: World & { extras: string[] } =
+    pack?.world ?? (await fetch('/world.json').then((r) => r.json()))
   const root = get('#atlas')
   root.innerHTML = `
  <canvas id="view" role="application" aria-label="3D map. Arrow keys move, plus and minus zoom, Home resets." tabindex="0"></canvas>
  <div id="shade"></div><nav id="pins" aria-label="Map locations"></nav>
  <header>
-   <button id="brand" title="Return to the world map"><img src="/sun.svg" alt="" width="58" height="58"><span>Sunlit Atlas<small>${e(w.title)}</small></span></button>
+   <button id="brand" aria-label="Reset camera"><img src="${pack?.sun || '/sun.svg'}" alt="" width="58" height="58"><span>Sunlit Atlas<small>${e(w.title)}</small></span></button>
    <div class="tools">
-     <button id="search" class="glass" aria-label="Search places">${icon('search')}<span>Search places</span><kbd>/</kbd></button>
+     <button id="search" class="glass" aria-label="Search places">${navIcon('search')}<span>Search places</span><kbd>/</kbd></button>
      <button id="browse" class="glass" aria-label="Atlas index">${icon('book')}<span>Atlas index</span></button>
    </div>
  </header>
@@ -47,18 +64,18 @@ async function start() {
    ]
      .map(
        ([key, title]) =>
-         `<button data-mode="${key}" aria-pressed="${key === 'region'}">${icon(key)}${title}</button>`,
+         `<button data-mode="${key}" aria-label="${title}" aria-pressed="${key === 'region'}">${navIcon(key)}<span>${title}</span></button>`,
      )
      .join('')}
  </div>
  <div id="controls" role="group" aria-label="Camera controls">
-   <button id="north" aria-label="Reset map orientation" title="Reset map orientation">${compass()}</button>
+   <button id="north" aria-label="Reset map orientation">${compass()}</button>
    <div class="glass">${button('plus', 'Zoom in', 'plus')}${button('minus', 'Zoom out', 'minus')}${button('reset', 'Reset view', 'reset')}</div>
    <div class="glass">${button('labels', 'Toggle labels', 'eye')}${button('tilt', 'Change perspective', 'layers')}</div>
  </div>
  <div id="visiting" class="glass" hidden></div>
  <footer id="foot">${button('about', w.private ? 'Unofficial fan project' : 'About', 'info', true)}<i></i>${source(w)}</footer>
- <div id="message" role="status">Charting ${e(w.title)}…</div>`
+ <div id="message" role="status">Loading ${e(w.title)}…</div>`
   const reading = get('#reading')
   const canvas = get<HTMLCanvasElement>('#view')
   const panel = get('#panel'),
@@ -112,7 +129,7 @@ async function start() {
       'index',
       'Atlas index',
       `
-    <label class="find">${icon('search')}<input type="search" aria-label="Find a place" placeholder="Search names and aliases" value="${e(term)}"></label>
+    <label class="find">${navIcon('search')}<input type="search" aria-label="Find a place" placeholder="Search names and aliases" value="${e(term)}"></label>
     <div class="filters"><select aria-label="Type of place">${['', 'region', 'city', 'district', 'landmark', 'realm'].map((t) => `<option value="${t}">${t ? t[0].toUpperCase() + t.slice(1) : 'All places'}</option>`).join('')}</select><span id="count" aria-live="polite"></span></div>
     <div id="results"></div>`,
     )
@@ -129,7 +146,7 @@ async function start() {
           ? w.districts
               .map(
                 (d) =>
-                  `<button class="primary" data-enter="${d.id}">${icon('box')} Visit ${e(find(d.id)!.name)} in 3D ${icon('next')}</button>`,
+                  `<button class="primary" data-enter="${d.id}">${icon('box')} Zoom to ${e(find(d.id)!.name)} ${icon('next')}</button>`,
               )
               .join('')
           : '') +
@@ -181,7 +198,7 @@ async function start() {
     if (next || district) {
       if (next) {
         loading = true
-        notify('Opening district…')
+        notify()
       }
       try {
         if (!(await viewer?.setDistrict(next))) return
@@ -189,7 +206,7 @@ async function start() {
         if (loading) {
           loading = false
           notify('District unavailable. You can still read this entry.')
-          if (!push && p) history.replaceState(null, '', route(p))
+          if (!push && p) navigateTo(route(p))
           await navigate(p, false, push)
         }
         return
@@ -200,25 +217,14 @@ async function start() {
     selected = p
     district = next
     const url = (p ? route(p) : '/') + (district ? '?visit=1' : '')
-    if (push && url !== location.pathname + location.search) history.pushState(null, '', url)
+    if (push && url !== currentURL().pathname + currentURL().search) navigateTo(url, true)
     document.title = (p ? p.name + ' · ' : '') + w.title + ' · Sunlit Atlas'
     root.classList.toggle('district', !!district)
     visit.hidden = !district
     pins.select(p?.id || '', district)
     if (district && p) {
       hide()
-      visit.innerHTML = `${button('leave', 'Back to map', 'back', true)}${button('left', 'Rotate left', 'left')}<select id="stop" aria-label="District viewpoint"><option value="">${e(p.name)} · Overview</option>${district.stops.map((s, i) => `<option value="${i}">${e(s.name)}</option>`).join('')}</select>${button('right', 'Rotate right', 'right')}`
-      visit.title = district.description
-      get<HTMLSelectElement>('#stop').onchange = (ev) => {
-        const value = (ev.currentTarget as HTMLSelectElement).value
-        if (!value) {
-          viewer?.reset()
-          return
-        }
-        const [x, y, z] = district!.stops[Number(value)].point
-        viewer?.focus([x, y], 2.65, z)
-      }
-      notify('Drag to orbit · Choose a viewpoint below')
+      views(district, p)
     } else if (p) {
       show('place', 'Place guide', article(w, p))
       if (p.point) viewer?.focus(p.point, p.kind === 'region' ? 2.5 : 5.2)
@@ -228,15 +234,47 @@ async function start() {
       viewer?.reset()
     }
   }
+
+  function views(district: District, p: Place) {
+    visit.innerHTML = `${button('left', 'Rotate left', 'left')}<select id="stop" aria-label="District viewpoint"><option value="">${e(p.name)} · Overview</option>${district.stops.map((s, i) => `<option value="${i}">${e(s.name)}</option>`).join('')}</select>${button('right', 'Rotate right', 'right')}`
+
+    get<HTMLSelectElement>('#stop').onchange = (ev) => {
+      const value = (ev.currentTarget as HTMLSelectElement).value
+      if (!value) {
+        void viewer?.setDistrict(district)
+        return
+      }
+      const [x, y, z] = district!.stops[Number(value)].point
+      viewer?.focus([x, y], 2.65, z)
+    }
+  }
+  function syncCamera(id: string) {
+    if (!w.survey || id === (district?.id || '')) return
+    const site = w.districts.find((d) => d.id === id)
+    const p = find(id)
+    district = site
+    selected = p
+    pins.select(id, site)
+    hide()
+    visit.hidden = !site
+    root.classList.toggle('district', !!site)
+    if (site && p) views(site, p)
+    navigateTo(p ? route(p) + '?visit=1' : '/')
+    document.title = (p ? p.name + ' · ' : '') + w.title + ' · Sunlit Atlas'
+  }
   function follow() {
     return navigate(
-      find(location.pathname.split('/')[2]),
-      new URLSearchParams(location.search).has('visit'),
+      find(currentURL().pathname.split('/')[2]),
+      currentURL().searchParams.has('visit'),
       false,
     )
   }
   function close() {
     cancel()
+    if (state === 'home' && w.survey) {
+      viewer?.reset()
+      return
+    }
     if (state === 'place' || (state === 'home' && district))
       void navigate(district ? selected : undefined)
     else if (selected && !district) void navigate(selected)
@@ -256,7 +294,7 @@ async function start() {
     search: () => index(),
     about,
     close,
-    leave: () => navigate(selected),
+
     previous: () =>
       previous === 'index' ? index(lastIndex, lastGroup) : navigate(find(selected?.region || '')),
     plus: () => viewer?.zoom(1.48),
@@ -280,6 +318,19 @@ async function start() {
     const el = (ev.target as Element).closest<HTMLElement>('a,button')
     if (!el) return
     if (
+      pack &&
+      el instanceof HTMLAnchorElement &&
+      (el.pathname === '/credits.txt' || el.search === '?read=1')
+    ) {
+      ev.preventDefault()
+      reading.hidden = false
+      root.hidden = true
+      const section =
+        el.pathname === '/credits.txt' ? 'credits' : selected ? 'entry-' + selected.id : 'index'
+      document.getElementById(section)?.scrollIntoView()
+      return
+    }
+    if (
       el instanceof HTMLAnchorElement &&
       el.pathname.startsWith('/places/') &&
       el.origin === location.origin &&
@@ -294,6 +345,13 @@ async function start() {
     else if (el.dataset.enter) void navigate(find(el.dataset.enter), true)
     else actions[el.id]?.()
   }
+  if (pack)
+    reading.querySelector('nav a')?.addEventListener('click', (ev) => {
+      ev.preventDefault()
+      reading.hidden = true
+      root.hidden = false
+      viewer?.draw()
+    })
   window.onpopstate = follow
   window.onkeydown = (ev) => {
     if (ev.ctrlKey || ev.altKey || ev.metaKey) return
@@ -331,9 +389,9 @@ async function start() {
   reading.hidden = true
   root.hidden = false
   try {
-    viewer = await (await viewerModule).makeView(canvas, w, pins.overlay, notify)
-    notify()
-    if (location.pathname !== '/') await follow()
+    viewer = await (await viewerModule).makeView(canvas, w, pins.overlay, notify, syncCamera)
+    if (get('#message').textContent?.startsWith('Loading ')) notify()
+    if (currentURL().pathname !== '/') await follow()
   } catch (err) {
     console.error(err)
     root.hidden = true

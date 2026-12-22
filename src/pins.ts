@@ -5,6 +5,7 @@ import { icon } from './icons.ts'
 
 export function makePins(layer: HTMLElement, w: World) {
   const major = new Map(w.labels.map((m) => [m.id, m]))
+  const featured = new Set(w.highlights)
   const sites = new Set(w.districts.map((d) => d.id))
   let group = 'region',
     chosen = '',
@@ -17,8 +18,14 @@ export function makePins(layer: HTMLElement, w: World) {
     a.draggable = false
     a.title = p.name
     a.className = m ? 'major pin' : 'minor pin'
+    if (m?.side) a.classList.add('side')
+    if (p.kind === 'city') a.classList.add('town')
+    if (featured.has(p.id)) a.classList.add('feature')
+    const crest = m?.crest
+      ? `<svg viewBox="-20 -20 40 40" class="crest" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${e(m.crest)}"/></svg>`
+      : icon(m?.icon || 'compass')
     if (sites.has(p.id)) a.classList.add('site')
-    a.innerHTML = `<span class="seal">${m ? icon(m.icon) : sites.has(p.id) ? icon('box') : ''}</span><span class="place-name">${e(m?.text || p.name)}</span>`
+    a.innerHTML = `<span class="seal">${m ? crest : sites.has(p.id) ? icon('box') : featured.has(p.id) ? icon('landmark') : ''}</span><span class="place-name">${e(m?.text || p.name)}</span>`
     const [x, y] = p.point!,
       offset = m?.offset || [0, 0]
     layer.append(a)
@@ -28,7 +35,7 @@ export function makePins(layer: HTMLElement, w: World) {
     ...w.labels.map((m) => byId.get(m.id)!),
     ...w.places
       .filter((p) => p.point && !major.has(p.id))
-      .sort((a, b) => Number(sites.has(b.id)) - Number(sites.has(a.id))),
+      .sort((a, b) => Number(featured.has(b.id)) - Number(featured.has(a.id))),
   ].map(anchor)
   const seas = w.seas.map((s) => {
     const a = document.createElement('span')
@@ -42,30 +49,49 @@ export function makePins(layer: HTMLElement, w: World) {
       height = innerHeight,
       mobile = width <= 720
     const obstacles: number[][] = []
+    layer.classList.toggle('regional', zoom > (mobile ? 3 : 1.75))
     const panel = document.getElementById('panel')!
     const sheet = panel.hidden ? null : panel.getBoundingClientRect()
     const selected = pins.find((pin) => pin.p.id === chosen)
     for (const pin of selected ? [selected, ...pins.filter((pin) => pin !== selected)] : pins) {
       const { a, p, x, y, m } = pin
       const active = p.id === chosen
-      const show =
-        active ||
-        (group === 'region'
-          ? m
-            ? zoom < 3.6
-            : zoom > (mobile ? 3 : 2.05)
-          : group === 'city'
-            ? ['city', 'district'].includes(p.kind)
-            : group === 'landmark'
-              ? p.kind === 'landmark' || sites.has(p.id)
-              : false)
+      const show = w.survey
+        ? zoom < 2.55 &&
+          (group === 'region' ||
+            (group === 'city' && p.kind === 'region') ||
+            (group === 'landmark' && p.kind !== 'region'))
+        : active ||
+          (group === 'region'
+            ? m
+              ? zoom < (mobile ? 3 : 1.75)
+              : zoom > (mobile ? 3 : 1.75)
+            : group === 'city'
+              ? ['city', 'district'].includes(p.kind)
+              : group === 'landmark'
+                ? p.kind === 'landmark' || sites.has(p.id)
+                : false)
       const [left, top] = project(x, y, 0.5)
       const tx = Math.round(left)
-      let ty = Math.round(top) + (active && zoom > 3.1 ? 44 : 0)
+      const feature = featured.has(p.id)
+      let ty = Math.round(top) + (feature ? Math.min(87, zoom * 13) : active && zoom > 3.1 ? 54 : 0)
+      const regional = zoom > (w.survey ? 2.45 : mobile ? 3 : 1.75)
+      if (active && regional && m) {
+        a.hidden = true
+        continue
+      }
+      if (!m && !regional && group === 'region' && !active) {
+        a.hidden = true
+        continue
+      }
       a.hidden = !!district || !show || left < 14 || left > width - 14 || top < 52 || top > height - 36
       if (a.hidden) continue
+      if (!mobile && tx < 73) {
+        a.hidden = true
+        continue
+      }
       const name = m?.text || p.name
-      const half = (m ? (mobile ? 4.7 : width < 981 ? 6.6 : 7.7) : 3.8) * name.length + 5
+      const half = m?.side ? 25 : (m ? (mobile ? 4.7 : width < 981 ? 5 : 6) : 3.8) * name.length + 4
       if (
         !active &&
         (tx - half < 1 || tx + half > width - 1 || ty < 74 || ty > height - (mobile ? 106 : 57))
@@ -76,19 +102,24 @@ export function makePins(layer: HTMLElement, w: World) {
       if (m && pin.m?.offset?.[1]) {
         const center = project(x, p.point![1], 0.5)[1]
         const offset = pin.m.offset[1]
-        const padding = mobile ? 18 : 28
+        const padding = mobile ? 15 : 19
         if (Math.abs(ty - center) < padding) ty = Math.round(center - Math.sign(offset) * padding)
       }
-      if (!active && mobile && tx + half > width - 65 && ty > height - 415) {
+      if (!active && mobile && tx + half > width - 45 && ty > height - 220) {
         a.hidden = true
         continue
       }
-      const box = [
-        tx - half,
-        ty - (m ? (mobile ? 24 : 31) : 16),
-        tx + half,
-        ty + (m ? (mobile ? 25 : 33) : 24),
-      ]
+      const box =
+        !m && !feature
+          ? [tx - 10, ty - 13, tx + 2 * half + 25, ty + 13]
+          : feature
+            ? [tx - half, ty - 27, tx + half, ty + 33]
+            : [
+                tx - half,
+                ty - (m?.side ? (mobile ? 16 : 21) : m ? (mobile ? 24 : 32) : 12),
+                tx + half,
+                ty + (m?.side ? (mobile ? 16 : 21) : m ? (mobile ? 25 : 34) : 12),
+              ]
       const collide = obstacles.some(
         ([l, t, r, b]) => box[0] < r && box[2] > l && box[1] < b && box[3] > t,
       )

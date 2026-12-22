@@ -2,7 +2,7 @@ import * as T from 'three'
 
 // All lighting is in world space. The static field stores sqrt(distance to
 // land / 16), terrain visibility to the sun, and height / 10 in RGB.
-const shared = `
+export const shared = `
 uniform sampler2D field;
 varying vec3 world;
 vec2 atlasUV(){return vec2(world.x/200.+.5,.5-world.z/110.);}
@@ -35,45 +35,56 @@ export function ocean(field: T.Texture) {
    float border=max(abs(world.x)-100.,abs(world.z)-55.);
    data=mix(data,vec3(1.,1.,0.),smoothstep(0.,11.,border));
    float d=data.r*data.r*16.;
-   float n=fbm(p*.16+34.);
-   float shelf=d*(.65+.95*n);
-   vec3 deep=vec3(.044,.145,.207);
-   vec3 shallows=vec3(.078,.39,.45);
-   vec3 col=mix(deep,shallows,.16+.78*exp(-shelf*.14));
-   col+=vec3(.17,.29,.26)*exp(-shelf*.67);
-   float cloud=fbm(p*.052+n*.71);
-   col+=vec3(.055,.105,.114)*(cloud-.36)*1.7;
-   vec2 current=vec2(p.x*.91,p.y*5.2+n*9.);
-   float ripple=fbm(current);
-   float sparkle=smoothstep(.71,.91,ripple);
-   col+=vec3(.55,.78,.8)*((ripple-.47)*.105+sparkle*.38);
-   // Broken depth contours and sunlit surf.
-   float line=abs(fract(d*.72+.14*n)-.5);
-   float band=1.-smoothstep(.012,.012+max(.015,fwidth(d)*.8),line);
-   col+=vec3(.32,.54,.5)*band*exp(-d*.42)*.24;
-   col+=vec3(.43,.48,.41)*exp(-d*6.)*(.56+.48*ripple);
-   col*=.68+.32*data.g;
+
+   vec2 gust = vec2(fbm(.044*p+9.),fbm(.065*p+74.));
+   float roll=fbm(p*.067+gust*2.35);
+   float tide=fbm(p*.55+gust*7.);
+   float rim=d*(.37+1.42*roll);
+   vec3 col=mix(vec3(.073,.099,.117),vec3(.18,.265,.31),exp(-rim*.107));
+   col+=vec3(.052,.069,.079)*(roll-.41)*2.1;
+   col+=vec3(.033,.055,.062)*(tide-.43);
+   // Coastal caustics break into fragments where the shelf is shallow.
+   col+=vec3(.035,.081,.087)*exp(-rim*.58)*(.16+.96*tide);
+   col+=vec3(.044,.071,.104)*exp(-rim*4.)*(.06+.7*roll);
+   float fog=smoothstep(.37,.84,roll+.19*(tide-.5));
+   float cover=smoothstep(.11,.87,gust.x+(tide-.48)*.35);
+   col=mix(col,vec3(.6,.68,.71),fog*cover*.32);
+   float ripple=fbm(vec2(p.x*3.,p.y*9.)+gust*6.);
+   float fleck=smoothstep(.75,.92,ripple);
+   col+=vec3(.23,.29,.31)*(fleck+.16*(ripple-.47));
+   col*=.9+.10*data.g;
    float fine=hash(gl_FragCoord.xy)-.5;
-   gl_FragColor=vec4(col+fine*.022,1.);
+   gl_FragColor=vec4(col+fine*.017,1.);
   }`,
   })
   const mesh = new T.Mesh(new T.PlaneGeometry(800, 800), material)
   mesh.rotation.x = -Math.PI / 2
   return mesh
 }
-export function paintLand(group: T.Object3D, field: T.Texture) {
+export function paintLand(
+  group: T.Object3D,
+  field: T.Texture,
+  pigmentMap: T.Texture | null,
+  meters = 1,
+) {
   const material = new T.ShaderMaterial({
     lights: true,
-    uniforms: { ...T.UniformsUtils.clone(T.UniformsLib.lights), field: { value: field } },
+    uniforms: {
+      ...T.UniformsUtils.clone(T.UniformsLib.lights),
+      meters: { value: meters },
+      pigmentMap: { value: pigmentMap },
+      field: { value: field },
+    },
     vertexColors: true,
     side: T.DoubleSide,
     vertexShader: `
    #include <common>
    #include <shadowmap_pars_vertex>
+   uniform float meters;
    varying vec3 world,base,norm;
    void main(){
      vec4 v=modelMatrix*vec4(position,1.);
-     world=v.xyz; base=color.rgb;
+     world=v.xyz/meters; base=color.rgb;
      vec3 transformedNormal=normalMatrix*normal;
      norm=transformDirectionByInverseViewMatrix(transformedNormal,viewMatrix);
      vec4 worldPosition=v;
@@ -85,22 +96,54 @@ export function paintLand(group: T.Object3D, field: T.Texture) {
       `
    #include <common>
    #include <shadowmap_pars_fragment>
+   uniform float meters;
    uniform bool receiveShadow;
    #include <shadowmask_pars_fragment>
    varying vec3 base,norm;
+// The nonuniform grid gives the center of the sculpt the finest brush width.
+// R = exposed rock and stream bed, G = etched relief, B = canopy density.
+uniform sampler2D pigmentMap;
+vec3 pigmentLand(vec3 baseLinear, vec3 normalWorld, vec3 fieldData, float shadow) {
+  vec3 dye = pow(max(baseLinear,vec3(.0001)),vec3(.4545));
+  float sun = dot(normalWorld,normalize(vec3(-.84,.93,-.7)));
+  if(textureSize(pigmentMap,0).x<2) return dye*(.78+.25*sun)*(.55+.45*shadow);
+  vec2 chart = vec2(world.x,-world.z);
+  vec2 uv = .5 + asinh(chart/21.)/vec2(4.52928389,3.38111822);
+  vec3 stroke = texture2D(pigmentMap,uv).rgb;
+  float relief = (stroke.g-.51)*2.105;
+  float rock = smoothstep(.381,.93,stroke.r);
+  float river = 1.-smoothstep(.108,.32,stroke.r);
+  float grove = smoothstep(.133,.913,stroke.b);
+  float wash = fbm(chart*.18)-.464;
+  float blade = fbm(chart*vec2(4.6,8.2)+wash*2.)-.462;
+  vec3 grass = mix(vec3(.527,.538,.282),vec3(.206,.334,.193),grove);
+  grass += vec3(.061,.039,.017)*wash;
+  vec3 chalk = mix(vec3(.58,.483,.367),vec3(.386,.352,.296),grove*.74);
+  vec3 bed = mix(grass,chalk,rock);
+  // Preserve the sculpt's local color without widening the individual facets.
+  bed = mix(bed,dye,.215-.076*rock);
+  float light = .975+.348*relief+.051*(sun-.64)+.119*wash+.099*blade;
+  light *= (.899+.101*fieldData.g)*(.49+.51*shadow);
+  vec3 col = bed*light;
+  col += vec3(.021,.036,.054)*max(-relief,0.);
+  col += vec3(.063,.056,.045)*rock*max(relief,0.);
+  col += vec3(.068,.063,.050)*rock*smoothstep(.35,.91,relief+.21*blade);
+  vec3 current = vec3(.166,.251,.259)*(.92+.12*sun+.13*wash)*(.68+.32*shadow);
+  return mix(col,current,river*.88);
+}
+
+
    void main(){
     vec3 n=normalize(norm);
-    float visibility=texture2D(field,atlasUV()).g*getShadowMask();
-    float sun=max(0.,dot(n,normalize(vec3(-.94,1.,-.53))));
-    float micro=fbm(world.xz*1.41+world.y*.68);
-    float grain=noise(world.xz*10.);
-    vec3 ambient=vec3(.41,.49,.59)*(.65+.35*n.y);
-    vec3 light=vec3(1.24,1.09,.86)*sun*visibility;
-    vec3 c=base*(ambient+light)*(.62+.38*visibility);
-    c*=.98+.37*(micro-.44)+.12*(grain-.5);
-    c+=vec3(.018,.035,.057)*max(0.,1.-sun*1.24);
-    gl_FragColor=vec4(c,1.);
-    #include <colorspace_fragment>
+    vec3 data=texture2D(field,atlasUV()).rgb;
+    float shadow=getShadowMask();
+    vec3 color=pigmentLand(base,n,data,shadow);
+    float h=fbm(world.xz*.08);
+    float veil=smoothstep(.57,.84,h+.07*fbm(world.xz*.26+3.));
+    color=mix(color,vec3(.56,.64,.71),veil*.22);
+    float haze=smoothstep(105.,446.,distance(cameraPosition,world*meters))*(1.-smoothstep(230.,620.,cameraPosition.y));
+    color=mix(color,vec3(.674,.80,.85),.95*haze);
+    gl_FragColor=vec4(color+.011*(hash(gl_FragCoord.xy)-.5),1.);
    }`,
   })
   group.traverse((o) => {

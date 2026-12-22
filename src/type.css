@@ -1,0 +1,134 @@
+@font-face {
+  font-family: 'GFS Neohellenic';
+  src: url(/display.woff2) format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: Commissioner;
+  src: url(/text.woff2) format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+/* Match the cap height of the engraved names during a cold load. */
+@font-face {
+  font-family: 'Atlas Fallback';
+  src: local('Georgia Bold'), local('Liberation Serif Bold');
+  size-adjust: 94%;
+  font-weight: 700;
+}
+:root {
+  --display: 'GFS Neohellenic', 'Atlas Fallback', Georgia, serif;
+  --body: Commissioner, system-ui, sans-serif;
+  font: 400 100%/1.5 var(--body);
+  font-kerning: normal;
+}
+
+/* At 21px the display face has 13px capitals, with space for accents. */
+.pin.major,
+.pin.minor.feature {
+  font: 700 clamp(1.125rem, 1.5vw, 1.3125rem) / 1 var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.pin.minor {
+  font: 425 1rem/1.2 var(--body);
+  letter-spacing: 0;
+}
+.pin.minor.town {
+  font-weight: 700;
+}
+.pin.minor.feature .place-name {
+  text-wrap: balance;
+}
+.sea {
+  font: 700 1.125rem/1 var(--display);
+  letter-spacing: 0.26em;
+}
+
+h1,
+#contents h1,
+#contents .bookplate h1,
+#contents .heading,
+.chapter-name,
+#atlas .district-name,
+h2,
+#contents h2,
+#section,
+.eyebrow,
+.bookplate small,
+#contents .primary {
+  font-family: var(--display);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+h1,
+#contents h1,
+#contents .bookplate h1,
+#contents .heading,
+#atlas .district-name {
+  font-size: clamp(1.875rem, 2.5vw, 2.25rem);
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+h2,
+#contents h2,
+.chapter-name {
+  font-size: 1.25rem;
+}
+#section,
+#contents .primary {
+  font-size: 1.0625rem;
+}
+.eyebrow,
+.bookplate small {
+  font-size: 0.9375rem;
+  letter-spacing: 0.045em;
+}
+
+#contents,
+#contents .lead,
+#contents .row,
+#visiting select,
+.find input {
+  font-family: var(--body);
+  font-size: 1rem;
+}
+#contents .lead,
+#contents p {
+  line-height: 1.5;
+}
+p,
+li {
+  text-wrap: pretty;
+}
+#contents .row,
+#visiting select {
+  font-weight: 550;
+}
+#contents .row small,
+.filters,
+article small {
+  font: 425 0.875rem/1.4 var(--body);
+  font-variant-numeric: tabular-nums;
+}
+kbd,
+#foot,
+#message {
+  font-family: var(--body);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 720px), (max-height: 490px) {
+  .pin.major,
+  .pin.minor.feature,
+  .pin.minor.feature .place-name {
+    font-size: 0.9375rem;
+  }
+  .pin.minor {
+    font-size: 0.875rem;
+  }
+}

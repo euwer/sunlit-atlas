@@ -38,11 +38,24 @@ export function article(world: World, p: Place, interactive = true) {
   const parent = world.places.find((item) => item.id === p.region)
   const items = world.places.filter((q) => q.region === p.id)
   const district = world.districts.find((d) => d.id === p.id)
-  return `<article><div class="eyebrow">${p.kind}${parent ? ` · <a href="${route(parent)}">${e(parent.name)}</a>` : ''}</div>
- <h1>${e(p.name)}</h1>
+
+  const subjects = world.illustrations || []
+  const tile = subjects.indexOf(subjects.includes(p.id) ? p.id : parent?.id || '')
+  const chapter = world.labels.find((m) => m.id === p.id || m.id === p.region)
+  const picture =
+    tile >= 0
+      ? `<div class="plate" role="img" aria-label="Artist’s interpretation of ${e(subjects[tile].replaceAll('-', ' '))}" style="--row:${tile};--rows:${subjects.length}"></div>`
+      : ''
+  const device = chapter?.crest
+    ? `<svg class="charge" aria-hidden="true" viewBox="-20 -20 40 40"><path fill-rule="evenodd" d="${e(chapter.crest)}"/></svg>`
+    : ''
+  return `<article>
+  ${picture}
+  <div class="bookplate">${device}<div><h1>${e(p.name)}</h1>
+   <small>${parent ? `<a href="${route(parent)}">${e(parent.name)}</a> · ` : ''}${p.kind}</small></div></div>
  ${p.aliases.length ? `<em>Also known as ${p.aliases.map(e).join(', ')}</em>` : ''}
  <p class="lead">${e(p.summary)}</p>
- ${district && interactive ? `<button class="primary" data-enter="${p.id}">Explore district in 3D ${icon('next')}</button><p>${e(district.description)}</p>` : ''}
+ ${district && interactive ? `<button class="primary" data-enter="${p.id}">Zoom into ${e(p.name)} ${icon('next')}</button><p>${e(district.description)}</p>` : ''}
  ${items.length ? `<h2>Places in ${e(p.name)}</h2>${list(items)}` : ''}
  <h2>Placement · ${e(p.placement)}</h2>
  <p>${e(p.note)}${p.point ? '' : ' This entry has no map pin.'}</p>

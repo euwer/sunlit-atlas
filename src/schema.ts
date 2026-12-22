@@ -29,17 +29,41 @@ export const book = z
     credits: z.array(label).min(1),
     source: link,
     center: point,
+    survey: z.strictObject({ meters: z.number().positive(), range: z.number().positive() }).optional(),
     width: z.number().positive(),
     height: z.number().positive(),
-    labels: z.array(z.strictObject({ id, icon: id, text: label.optional(), offset: point.optional() })),
+    labels: z.array(
+      z.strictObject({
+        id,
+        icon: id,
+        text: label.optional(),
+        offset: point.optional(),
+        crest: z
+          .string()
+          .regex(/^[MmZzLlHhVvCcSsQqTtAa0-9., +\-]+$/)
+          .optional(),
+        side: z.boolean().optional(),
+      }),
+    ),
+    highlights: z.array(id).optional(),
+    illustrations: z.array(id).max(12).optional(),
     seas: z.array(z.strictObject({ name: label, point, angle: z.number() })),
     districts: z.array(
       z.strictObject({
         id,
         description: label,
+        base: z.number().optional(),
+        approach: id.optional(),
         width: z.number().positive(),
         height: z.number().positive(),
         target: z.number(),
+        canal: z
+          .strictObject({
+            level: z.number().positive(),
+            divide: z.number(),
+            spray: z.array(z.tuple([z.number(), z.number(), z.number().positive()])).length(4),
+          })
+          .optional(),
         water: z
           .strictObject({ level: z.number(), color: z.string().regex(/^#[0-9a-f]{6}$/i) })
           .optional(),
@@ -56,6 +80,11 @@ export const book = z
       ctx.addIssue({ code: 'custom', message })
     }
     if (ids.size !== w.places.length) issue('Duplicate place ID')
+    if (w.survey && (!w.districts.length || !w.districts.some((d) => d.canal)))
+      issue('A metric survey requires a basin and at least one district')
+    if (w.districts.some((d) => !w.survey && d.approach)) issue('Approaches require a metric survey')
+    for (const id of [...(w.illustrations || []), ...(w.highlights || [])])
+      if (!ids.has(id)) issue('Unknown place ' + id)
     for (const p of w.places) {
       let q: Place | undefined = p
       const visited = new Set<string>()

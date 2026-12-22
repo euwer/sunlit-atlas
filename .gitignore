@@ -6,3 +6,4 @@ dist/
 *.local
 __pycache__/
 build/
+*-review.html

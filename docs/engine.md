@@ -21,6 +21,18 @@ The other world's generated site lives in its own `site/` directory. Serve only 
 - Atlas coordinates are schematic. X increases east from −100 to 100 and Y increases north from −55 to 55. Elevation is Z in Blender. Conversion to glTF gives (east, height, −north). Sea level is zero. Districts use their own coordinates in metres.
 - To add a visitable district, add a world manifest entry matching a mapped place, put its GLB in `assets/<id>.glb`, credit the artist and supply the editable model or generator. Width and height control the overview framing. Target sets the initial vertical focus. Stops are named camera targets in Blender coordinates. For a coastal model, the optional `water` object extends a flat sea beyond its edges. Set `level` just below your lowest water vertex and `color` to the outer water color in six-digit hex notation.
 
+## Continuous city surveys
+
+For a compact harbor or connected districts, add `survey` to the manifest. Set `meters` to metres per map unit and `range` to the camera distance in metres at the overview. The grid and optional `groves.glb` use map units. Each district and its optional `approach` model use local metres. The district anchor maps to (east × meters, north × meters, base) in Blender. Fit the terrain around those foundations.
+
+One district supplies the shared `canal`. The two pools meet along `divide` in global northing metres. The lower surface is at zero and the upper surface is at `level`. Give the four `spray` entries as [east, north, radius] for the outlets. Use a single world origin for these global values.
+
+A survey loads the shared architecture once, keeps it resident and moves one perspective camera through the region. Use the wheel or pinch on a map marker, then continue zooming. The camera pitches as it descends. Pull back to see the region. At close range, drag to orbit and use the selector for points of interest. For input and continuity checks, serve the survey and run `npm run test:zoom`. The test exercises zoom, layer retention, touch and a failed mesh request. Its timing samples measure input to camera update, not completed GPU frames.
+
+An optional `illustrations` array maps place IDs to equally sized 2:1 panels stacked vertically in `assets/chapters.webp`. Other entries inherit their parent's panel. In a label, `crest` accepts a single SVG path in a centered 40-unit square. Use rights-cleared original artwork only.
+
+After building, `npm run offline` bundles the models, text, interface, fonts and attribution into a single HTML file beside the generated site. Keep review files private when the content requires it. On a browser that restricts local HTML, use the loopback server instead.
+
 ## Geometry and tests
 
 The runtime loads `relief.glb` first. Larger displays request `detail.glb` on zoom. Optional `landmarks.glb` and `groves.glb` layers stream separately. Narrow displays keep the smaller terrain and defer vegetation until closer views. Districts load on visit. Models use vertex colors and Meshopt. A compressed PNG supplies the shoreline and relief lookup. No remote texture or font service is needed.
@@ -30,7 +42,9 @@ The runtime loads `relief.glb` first. Larger displays request `detail.glb` on zo
 | Overview | 350,000 | 5 MiB |
 | Full terrain | 1,250,000 | 15 MiB |
 | Each detail layer | 190,000 | 5 MiB |
-| Each district | under 75,000 | under 3 MiB |
+| Standalone district | under 75,000 | under 3 MiB |
+| Integrated survey district | 130,000 | 4 MiB |
+| Survey approach | 50,000 | 2 MiB |
 
 `npm run check` checks types, tests, references, terrain data, transformed bounds and decoded GLBs. After building, `node scripts/check.ts --site` verifies local page links, modules, static assets and the public sitemap. Check external evidence separately. The repository has no registration or deployment step.
 

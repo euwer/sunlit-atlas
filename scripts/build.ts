@@ -1,3 +1,4 @@
+import { fonts } from './fonts.ts'
 import { build } from 'esbuild'
 import { icon } from '../src/icons.ts'
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync } from 'node:fs'
@@ -17,37 +18,40 @@ for (const file of [
   'detail.glb',
   'field.png',
   ...w.districts.map((d) => d.id + '.glb'),
+  ...w.districts.flatMap((d) => (d.approach ? [d.approach + '.glb'] : [])),
 ]) {
   copy(join(root, 'assets', file), 'assets/' + file)
 }
-for (const file of ['landmarks.glb', 'groves.glb'])
+for (const file of ['landmarks.glb', 'groves.glb', 'pigment.webp', 'chapters.webp'])
   if (existsSync(join(root, 'assets', file))) copy(join(root, 'assets', file), 'assets/' + file)
-copy('src/style.css', 'style.css')
-copy('src/sun.svg', 'sun.svg')
-copy('node_modules/@fontsource/cinzel/files/cinzel-latin-600-normal.woff2', 'display.woff2')
-copy(
-  'node_modules/@fontsource-variable/source-sans-3/files/source-sans-3-latin-wght-normal.woff2',
-  'text.woff2',
+put(
+  'style.css',
+  ['style', 'chapters', 'rail', 'type']
+    .map((name) => readFileSync('src/' + name + '.css', 'utf8'))
+    .join('\n')
+    .replace(
+      'url(/assets/chapters.webp)',
+      w.illustrations?.length ? 'url(/assets/chapters.webp)' : 'none',
+    ),
 )
+copy('src/sun.svg', 'sun.svg')
 put(
   'credits.txt',
   [
     'LICENSE',
-    ...[
-      '@fontsource/cinzel',
-      '@fontsource-variable/source-sans-3',
-      'lucide',
-      'three',
-      'meshoptimizer',
-    ].map((n) => 'node_modules/' + n + (n === 'meshoptimizer' ? '/LICENSE.md' : '/LICENSE')),
+    ...['lucide', 'three', 'meshoptimizer'].map(
+      (n) => 'node_modules/' + n + (n === 'meshoptimizer' ? '/LICENSE.md' : '/LICENSE'),
+    ),
   ]
     .map((file) => file + '\n' + readFileSync(file, 'utf8'))
     .join('\n\n'),
 )
+fonts(output)
 put(
   'world.json',
   JSON.stringify({
     ...w,
+    pigment: existsSync(join(root, 'assets', 'pigment.webp')),
     extras: ['landmarks', 'groves'].filter((name) => existsSync(join(root, 'assets', name + '.glb'))),
   }),
 )
@@ -79,7 +83,7 @@ function page(p?: Place) {
 <title>${e(title)}</title><meta name="description" content="${e(summary)}">
 <meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(summary)}">
 <meta name="theme-color" content="#081b24">${w.private ? '<meta name="robots" content="noindex,nofollow">' : '<link rel="canonical" href="' + e(base + path) + '">'}
-<link rel="icon" href="/sun.svg"><link rel="preload" href="/display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="/sun.svg"><link rel="preload" href="/display.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/text.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
 <body><main id="reading"><nav><a href="/">Sunlit Atlas · ${e(w.title)}</a> · <a href="#index">Place index</a> · <a href="${e(w.source)}">Source ${icon('out')}</a></nav>
 ${p ? article(w, p, false) : `<h1>${e(w.title)}</h1><p>${e(summary)}</p>`}
