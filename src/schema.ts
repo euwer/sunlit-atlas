@@ -2,7 +2,7 @@ import { z } from 'zod'
 const id = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 const label = z.string().trim().min(1)
 const point = z.tuple([z.number().min(-100).max(100), z.number().min(-55).max(55)])
-const orbit = z.tuple([z.number().positive(), z.number().min(0.005).max(1.55), z.number()])
+const orbit = z.tuple([z.number().positive(), z.number().min(-0.78).max(1.55), z.number()])
 const link = z.url({ protocol: /^https$/ })
 export const place = z
   .strictObject({
@@ -88,6 +88,10 @@ export const book = z
             (c) => c.heights.length % c.columns === 0 && c.heights.length >= 2 * c.columns,
             'Incomplete camera clearance rows',
           )
+          .optional(),
+        vents: z
+          .array(z.tuple([z.number(), z.number(), z.number()]))
+          .max(256)
           .optional(),
         siteOffset: z.tuple([z.number(), z.number()]).optional(),
         hollow: z

@@ -120,7 +120,7 @@ vec3 skyColor(vec3 ray) {
    // their bright rims. Keep more blue sky between the billows.
    float cloud=smoothstep(.22,.62,stroke.r);
    float lift=smoothstep(.44,.983,dot(stroke,vec3(.32,.54,.14)));
-   vec3 light=mix(vec3(.41,.573,.688),vec3(.997,.99,.958),lift);
+   vec3 light=mix(vec3(.416,.581,.698),vec3(.997,.992,.974),lift);
    vec3 air=mix(blue,stroke*vec3(.933,.867,.829)+vec3(.061,.079,.046),.68);
    vec3 pearl=mix(stroke,light,.77);
    sky=mix(blue,mix(air,pearl,cloud),smoothstep(-.032,.048,ray.y)*(1.-smoothstep(.43,.88,ray.y)));
@@ -191,10 +191,13 @@ void main(){
  float range=length(eye-q);
  float face=clamp(dot(N,V),0.,1.);
  float rim=1.-face;
- float high=smoothstep(34.,82.,q.y);
- float deep=1.-smoothstep(8.,40.,q.y);
+ // Height alone cannot distinguish a deep court from an exposed
+ // hillside. Outside the escarpment even low roofs receive daylight.
+ float outside=smoothstep(54.,128.,max(abs(q.x),abs(q.z)*.92));
+ float high=mix(smoothstep(34.,82.,q.y),1.,outside);
+ float deep=(1.-smoothstep(8.,40.,q.y))*(1.-outside);
  float overhead=max(0.,N.y);
- float sky=smoothstep(46.,84.,q.y)*getShadowMask();
+ float sky=mix(smoothstep(46.,84.,q.y),1.,outside)*getShadowMask();
  float key=max(0.,dot(N,L))*sky;
  float copper=smoothstep(.15,.21,metal);
  float iron=smoothstep(.06,.13,metal);
@@ -214,12 +217,18 @@ void main(){
    tint*=1.+.73*(dot(coat,vec3(.26,.58,.16))-mix(.78,.41,plate));
    tint=mix(tint,coat,.14*copper);
  }
- tint*=.99+.4*(stain-.5)+.22*(wear-.5);
+ // Rain collects in the seams, leaving patches of blue-green oxide.
+ // The broken edge of the stain catches light on raised bronze.
+ float loft=1.-deep;
+ float oxide=smoothstep(.525,.688,.74*stain+.26*wear)*iron*(1.-glass);
+ float soot=loft*(1.-smoothstep(.234,.529,stain+.143*(wear-.5)));
+ tint=mix(tint,vec3(.183,.321,.267),oxide*(.245+.268*copper));
+ tint*=.99+.4*(stain-.5)+.255*(wear-.5)-.225*soot;
 
  // Light enters the opening at a steep angle. Its footprint broadens
  // with height while the side galleries stay in violet shadow.
  vec2 projected=q.xz+q.y*vec2(.226,.082);
- float slit=1.-smoothstep(1.7,10.5+.165*q.y,abs(projected.x-2.));
+ float slit=(1.-smoothstep(1.7,10.5+.165*q.y,abs(projected.x-2.)))*(1.-outside);
  float cuts=brush(projected*vec2(.169,.071));
  float shaft=slit*smoothstep(.46,.725,cuts);
  float skylight=max(0.,dot(N,normalize(vec3(-.25,1.,-.12))));
@@ -228,9 +237,14 @@ void main(){
  // the opening illuminates the paving mostly by warm reflected light.
  vec3 ambient=mix(vec3(.249,.187,.307),vec3(.389,.451,.529),.36*edge+.57*skylight);
  ambient+=mix(vec3(.091,.178,.169),vec3(.241,.253,.135),deep)*slit*(.29+.71*skylight);
- ambient=mix(ambient,vec3(.516,.564,.628)*(.79+.32*overhead),high);
- vec3 cold=vec3(.389,.694,.398)*shaft*(.2+.8*skylight)*(1.-.32*deep);
- vec3 color=tint*(ambient+cold+vec3(1.08,.814,.528)*key);
+ // The outer roofs stay in shadow except where the opening breaks
+ // through. Lift the sun-facing rim, not the whole top of the tower.
+ float opening=smoothstep(.27,.72,cuts+.26*slit);
+ ambient=mix(ambient,vec3(.46,.456,.448)*(.75+.27*overhead+.31*opening),high);
+ vec3 cold=mix(vec3(.389,.694,.398),vec3(.564,.733,.305),loft)*shaft*(.2+.8*skylight)*(1.-.32*deep);
+ ambient+=vec3(.079,.097,.135)*outside*(.55+.45*overhead);
+ key*=mix(.37+.65*opening,.764+.284*opening,outside);
+ vec3 color=tint*(ambient+cold+vec3(1.1,.782,.488)*key);
 
  // Stagger the lights on opposite walls of the passage and its galleries.
  // The most distant portal has a broad amber reflection on the paving.
@@ -249,10 +263,12 @@ void main(){
  // finish stay on the fittings. Vertical panes pick up the green vault.
  float shine=max(0.,dot(N,normalize(V+vec3(-.27,.91,-.31))));
  vec3 glint=mix(vec3(.257,.487,.521),vec3(.991,.558,.196),copper);
+ glint=mix(glint,vec3(.709,.708,.535),loft*(1.-copper)*.61);
  color+=glint*(.11+.89*iron)*(.34+.66*wear)*
         (pow(shine,31.)*(.186+.59*slit)+rim*rim*(.044+.19*skylight));
  float pane=smoothstep(-.28,.65,reflect(-V,N).y+.21*(wear-.5));
  color+=glass*mix(.214*dye,vec3(.135,.242,.233),pane)*(.24+.43*rim+.43*stain);
+ color+=loft*rim*rim*iron*opening*mix(vec3(.139,.176,.129),vec3(.319,.154,.058),copper);
  color+=vec3(.026,.012,.034)*(1.-skylight);
 
  // Daylight through gaps in the overhead lattice lands on the cobbles.
@@ -262,32 +278,50 @@ void main(){
  color+=vec3(.21,.247,.126)*street*(.34+.77*tint);
  color+=vec3(.129,.166,.142)*glass*edge*(.23+.72*pane);
  color*=mix(vec3(1.11,1.14,1.12),vec3(1.09,1.04,.98),high);
- // Closest approach of the viewing segment to a slanted light column.
- // Analytic integration keeps shafts behind nearer silhouettes without
- // a full-screen ray march. Only the length inside the shelter scatters.
- vec2 a=eye.xz+eye.y*vec2(.226,.082);
- vec2 axis=projected-a;
- float t=clamp(dot(vec2(1.,-9.)-a,axis)/max(.001,dot(axis,axis)),0.,1.);
- vec2 offset=(a+t*axis-vec2(1.,-9.))/vec2(3.21,7.36);
- float height=mix(eye.y,q.y,t);
- float volume=exp(-dot(offset,offset))*smoothstep(3.,43.,range);
- volume*=(.19+.81*smoothstep(3.,19.,height))*(1.-smoothstep(46.,82.,height));
- float path=min(range,95.)*(1.-.78*high);
+ // A light well rises from below the span. Integrate only the part of
+ // its elliptical cross section between the eye and the first surface.
+ // Ironwork in front stops the ray before it reaches the bright column.
+ vec3 well=vec3(0.,33.6,-16.)+vec3(0.,-4.4,-5.9);
+ vec3 radius=vec3(6.55,9.25,5.25);
+ vec3 a=(eye-well)/radius;
+ vec3 axis=(q-eye)/radius;
+ float span=max(.0001,length(axis));
+ vec3 direction=axis/span;
+ float along=-dot(a,direction);
+ vec3 offset=a+direction*along;
+ float column=smoothstep(-1.,1.,span-along)-smoothstep(-1.,1.,-along);
+ float volume=exp(-dot(offset,offset))*column;
+ float tier=smoothstep(13.,29.,q.y)*(1.-smoothstep(39.,53.,q.y));
+ float ironwork=tier*iron*(1.-glass);
+ color*=1.-.32*ironwork;
+ color+=vec3(.113,.198,.077)*spill(well-q,N,48.)*loft*(.18+.82*rim);
+ float path=min(range,95.)*(1.-.78*high)*smoothstep(2.,16.,range);
  float fog=(1.-exp(-path*mix(.014,.008,deep)))*(.6+.29*slit);
- vec3 mist=mix(vec3(.175,.255,.278),vec3(.278,.288,.202),deep);
- mist=mix(mist,vec3(.494,.605,.617),high);
- color=mix(color,mist,fog);
- color+=vec3(.101,.209,.118)*volume*(.68+.32*edge);
+ vec3 mist=mix(vec3(.218,.238,.225),vec3(.278,.288,.202),deep);
+ mist=mix(mist,vec3(.653,.56,.431),high);
+ color=mix(color,mist,fog*(1.-.52*ironwork)*(1.-outside));
+ // Keep the emerging glow green at the base, thinning to cool grey
+ // over the span. Retain the shape of the windows beyond the shaft.
+ color+=vec3(.256,.401,.143)*volume;
+ color+=vec3(.184,.172,.137)*high*opening*slit*smoothstep(12.,64.,range);
  // Lit paint replaces the diffuse surface response. Preserve variations
  // in the colored panes instead of adding white to every bright face.
- vec3 luminous=dye*(1.145+.341*wear)*(.88+.12*face)*(1.-.25*fog);
+ vec3 paneTint=mix(dye,dye*vec3(1.18,.934,.57),loft);
+ vec3 luminous=paneTint*(1.145+.341*wear)*(.88+.12*face)*(1.-.25*fog);
+ float side=smoothstep(7.,20.,abs(q.x));
+ float above=smoothstep(38.,64.,q.y);
+ luminous*=1.-loft*(.264+.178*high+.245*side+.165*above-.102*opening);
  color=mix(color,luminous+.314*color,lamp);
  color+=vec3(.009,.018,.012)*slit*(1.-high);
+ // Recede with the adjacent daylight buildings at oblique angles.
+ // A steep view should retain the local value and texture of rooftops.
+ float distanceWash=outside*smoothstep(148.,475.,range)*(1.-.9*birdseye());
+ color=mix(color,vec3(.449,.536,.604),.411*distanceWash);
  vec3 over=max(color-.76,vec3(0.));
  color-=over*over/(over+.273);
  // Leave the water range free. The mip chain carries the local fraction
  // of lamps to the display pass at no extra texture cost.
- gl_FragColor=vec4(color,mix(.941176,.784314,lamp));
+ gl_FragColor=vec4(color,mix(.941176+.058824*outside,.784314,lamp));
 }
 #else
 vec3 air(vec3 color,vec3 q,float veil,float shaft) {
@@ -417,9 +451,15 @@ void main(){
  // room for the narrow reflection on the sunward edge of raised metal.
  color*=1.-.14*birdseye()*max(0.,N.y);
  float chased=.45+.21*cuts+.34*smoothstep(.32,.68,sweep+dry*detail);
- float sparkle=glint*(.035+.213*gold+.244*glaze)*visibility;
+ float sparkle=glint*(.032+.197*gold+.244*glaze)*visibility;
+ // Worn metal returns a broken ribbon of sky on the shaded bank.
+ // Reuse the projected pigment for the scratches beside raised trim.
+ color+=vec3(.047,.063,.071)*bronze*chased*(1.-beam)*(.26+.74*open);
  color+=gold*vec3(.278,.171,.067)*chased*(.21+.215*high+1.12*beam+.27*shaft);
  color+=vec3(.981,.871,.645)*(rim*.216*key+sparkle+.144*lantern);
+ // Retain the patina in broad metallic caps while leaving the thin
+ // sunward lip of the fitting and shafts of moving water bright.
+ color*=1.-.131*gold*open*(1.-glint)*(.56+.44*sweep);
  vec3 excess=max(color-.731,vec3(0.));
  color-=excess*excess/(excess+.305);
  float verdigris=smoothstep(.07,.17,metal)*(1.-gold)*smoothstep(.625,.773,sweep-.1*chips);
@@ -428,9 +468,14 @@ void main(){
  color=mix(color,vec3(.29,.375,.414),birdseye()*.18);
  // The aerated streams have the soft highlight of a wet dielectric.
  #ifdef AERATED
-   float thread=brush(vec2(world.x*10.,world.y*.31+world.z*.23+time*2.7));
-   color=tint*vec3(.759,.79,.814)+vec3(.014,.028,.052);
-   color+=vec3(.89,.962,.95)*(smoothstep(.527,.76,thread)*.265+patina*.62);
+   // Follow the parabolic sheet. Darker gaps open between fine falling
+   // filaments and catch the surrounding cool light before impact.
+   float thread=brush(vec2(world.x*5.2+.22*sweep,world.y*.242+world.z*.312+time*2.2));
+   float veil=smoothstep(.35,.68,thread+.16*(chips-.5));
+   float froth=1.-smoothstep(.55,4.,world.y);
+   color=localTint*mix(vec3(.39,.511,.552),vec3(.793,.858,.867),veil);
+   color+=vec3(.128,.155,.14)*(smoothstep(.56,.75,thread)+froth);
+   color+=vec3(.022,.037,.046)+.37*patina;
  #endif
  // Emissive vertex paint is independent of the direction of the sun.
  color+=emission*pow(max(paint*base,vec3(.0001)),vec3(.66))*.74;
@@ -577,6 +622,12 @@ void main(){
  col+=bay*vec3(.107,.135,.138)*(wind+.52*(h-.5));
  col+=ivory*lane*(.07+.053*upper+.076*wave)*lightness;
  col+=ivory*glitter*(.021+.057*upper+lane*.305)*(.32+.68*lightness)*(1.-.83*smoothstep(.24,.67,-ray.y));
+ // The bright break in the cloud deck reflects across the lower pool.
+ // Keep the reflection in the lit current and out of the cast shadows.
+ float catchLight=max(0.,dot(reflect(ray,vec3(0.,1.,0.)),normalize(vec3(-.23,.451,-.864))));
+ float gleam=pow(catchLight,15.)*(1.-upper)*(1.-bay)*(.18+.82*lightness);
+ float sparkle=smoothstep(.617-spread,.834+spread,flash);
+ col+=vec3(.984,.963,.852)*gleam*(.078+.136*facing+.665*sparkle);
  col=mix(col,vec3(.768,.874,.829),surf*smoothstep(.296,.70,chop+.16*wave));
  // The same surface recedes into a cool offshore wash from above. Only
  // shallow rays approach the horizon, regardless of the camera's altitude.
@@ -610,8 +661,70 @@ void main(){
  float curls=brush(uv*vec2(5.,6.)+wash1*2.6-time*.28);
  float cloud=.61*wash1+.39*curls;
  vec3 mist=mix(vec3(.45,.664,.745),vec3(.91,.957,.879),smoothstep(.235,.724,cloud));
- gl_FragColor=vec4(mist,fade*(.085+.54*smoothstep(.331,.686,cloud)));
+ gl_FragColor=vec4(mist,fade*(.055+.414*smoothstep(.331,.686,cloud)));
 }`
+
+// A single instanced draw carries all the plumes. Each puff expands and
+// curls in world space before its soft outline turns toward the camera.
+export function createVents(
+  vents: ReadonlyArray<readonly [number, number, number]>,
+  origin: T.Vector3,
+) {
+  const group = new T.Group()
+  group.position.copy(origin)
+  if (!vents.length) return group
+  const count = 6
+  const steam = new T.ShaderMaterial({
+    uniforms: { grain, time: tideClock },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      uniform float time;
+      varying vec2 coord;
+      varying float seed,opacity;
+      void main(){
+        float id=float(gl_InstanceID);
+        float source=floor(id/${count}.);
+        seed=source*17.37+id*3.23;
+        float age=fract(id/${count}.+source*.37+time*(.177+.021*sin(source*1.73)));
+        float turn=time*1.36+source*3.67-age*4.85;
+        vec4 center=modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.);
+        center.xyz+=vec3(.44*sin(turn)+.36*cos(source*2.7),3.37+.41*sin(seed),.42*cos(turn))*age;
+        vec4 v=viewMatrix*center;
+        float radius=.33+age*(.91+.14*cos(seed));
+        float depth=-v.z;
+        opacity=smoothstep(.03,.16,age)*(1.-smoothstep(.42,.98,age));
+        opacity*=smoothstep(.46,1.9,depth)*(1.-smoothstep(66.,126.,depth));
+        v.xy+=position.xy*vec2(1.,1.24)*radius;
+        coord=uv*2.-1.;
+        gl_Position=projectionMatrix*v;
+      }`,
+    fragmentShader:
+      pigment +
+      `
+      varying vec2 coord;
+      varying float seed,opacity;
+      void main(){
+        vec2 st=coord*vec2(1.73,1.19)+seed-vec2(.07,.34)*time;
+        float roll=brush(st);
+        float curl=wash(st*3.4+roll*2.8);
+        float density=1.-dot(coord,coord)+.73*(roll-.5)+.37*(curl-.5);
+        float edge=1.-smoothstep(.6,1.,dot(coord,coord));
+        vec3 mist=mix(vec3(.403,.52,.486),vec3(.827,.857,.75),roll);
+        gl_FragColor=vec4(mist,.244*opacity*edge*smoothstep(.06,1.12,density));
+      }`,
+  })
+  const cloud = new T.InstancedMesh(new T.PlaneGeometry(2, 2), steam, vents.length * count)
+  const transform = new T.Matrix4()
+  vents.forEach(([x, y, z], i) => {
+    transform.makeTranslation(x, z, -y)
+    for (let j = 0; j < count; j++) cloud.setMatrixAt(i * count + j, transform)
+  })
+  cloud.computeBoundingSphere()
+  if (cloud.boundingSphere) cloud.boundingSphere.radius += 5
+  group.add(cloud)
+  return group
+}
 
 function surface(fragmentShader: string, vertexColors = false) {
   return new T.ShaderMaterial({
@@ -737,7 +850,7 @@ export function createBasin(
   for (const [i, p] of springs.entries()) {
     for (let j = 0; j < 4; j++) {
       const mist = new T.Mesh(
-        new T.PlaneGeometry(2.8 * p.w + 5 + j * 3, 11 + j * 1.8),
+        new T.PlaneGeometry(2.65 * p.w + 5 + j * 3, 7.6 + j * 1.25),
         new T.ShaderMaterial({
           uniforms: { grain, time: tideClock, seed: { value: i * 11 + j * 3.1 } },
           transparent: true,
@@ -748,7 +861,7 @@ export function createBasin(
           fragmentShader: vapor,
         }),
       )
-      mist.position.set(p.x + Math.sin(j * 3.7 + i) * 2, j * 0.66 + 0.82, p.z + 1.3 + j * 1.62)
+      mist.position.set(p.x + Math.sin(j * 3.7 + i) * 2, j * 0.49 + 0.66, p.z + 1.3 + j * 1.62)
       group.add(mist)
     }
   }

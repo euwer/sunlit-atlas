@@ -2,7 +2,14 @@ import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'meshoptimizer/decoder'
 import { createTraffic, flightPose, type TrafficPath } from './traffic.ts'
-import { createBasin, paintArchitecture, artSheet, finishSheet, tideClock } from './atmosphere.ts'
+import {
+  createBasin,
+  createVents,
+  paintArchitecture,
+  artSheet,
+  finishSheet,
+  tideClock,
+} from './atmosphere.ts'
 import { makeBackdrop } from './backdrop.ts'
 import { makeGlaze } from './glaze.ts'
 import { paintLand } from './materials.ts'
@@ -86,6 +93,15 @@ export async function makeSurvey(
   })
   type Site = (typeof sites)[number]
   const getSite = (id?: string) => sites.find((t) => t.d.id === id)
+  // The same district can include both an underground street and dry
+  // neighborhoods outside its rim. Only constrain the eye inside the cut.
+  function insideCut(s: Site | undefined, point: Orbit) {
+    return (
+      !!s?.d.hollow &&
+      Math.abs(point.x - s.x) < s.d.hollow.halfSize[0] &&
+      Math.abs(point.y - s.y) < s.d.hollow.halfSize[1]
+    )
+  }
   const fit = () => {
     const aspect = window.innerWidth / window.innerHeight
     const vertical = aspect < 1 ? 56 : 42
@@ -93,10 +109,11 @@ export async function makeSurvey(
       (factor * Math.max(w.height, w.width / aspect)) / (2 * Math.tan((vertical * Math.PI) / 360))
     return atlas ? range / distance : 1
   }
-  function tiltLimit(zoom: number) {
+  function tiltLimit(zoom: number, point = target) {
     const r = range / zoom
-    if ((bookmark ?? intent)?.d.hollow && r < 82) return mix(-0.68, 0.005, smooth(r, 34, 82))
-    return atlas ? minimumPitch(r) : 0.005
+    const limit = atlas ? minimumPitch(r) : 0.005
+    if (r < 82 && insideCut(bookmark ?? intent, point)) return mix(-0.78, limit, smooth(r, 34, 82))
+    return limit
   }
   const home = (): Orbit => ({
     x: east(w.center[0]),
@@ -171,6 +188,8 @@ export async function makeSurvey(
       .then((mesh) => {
         mesh.position.set(site.x, site.base, -site.y)
         paintArchitecture(mesh, !!site.d.hollow, mesh.position)
+        if (id === site.d.id && site.d.vents?.length)
+          scene.add(createVents(site.d.vents, mesh.position))
         backdrop.add(mesh)
         loaded.add(id)
         renderer.shadowMap.needsUpdate = true
@@ -432,7 +451,7 @@ export async function makeSurvey(
     }
     const active = moving || pointers.size > 0
     // A long flight or a burst of input can cross several bands in one frame.
-    view.tilt = clamp(view.tilt, tiltLimit(view.zoom), 1.52)
+    view.tilt = clamp(view.tilt, tiltLimit(view.zoom, view), 1.52)
     const { x, y, z, zoom, tilt, yaw } = view
     const r = range / zoom
     camera.near = Math.max(0.35, r * 0.013)
@@ -447,19 +466,14 @@ export async function makeSurvey(
     )
     // As the eye leaves a deep cut, rise above the rim before retreating
     // across the rock wall. Keep the same target, yaw and camera throughout.
-    const cellar = sites.find(
-      (s) =>
-        s.d.hollow &&
-        Math.abs(x - s.x) < s.d.hollow.halfSize[0] &&
-        Math.abs(y - s.y) < s.d.hollow.halfSize[1],
-    )
+    const cellar = sites.find((s) => insideCut(s, view))
     if (cellar?.d.hollow) {
       const {
         halfSize: [w, h],
         rim,
       } = cellar.d.hollow
       const inner =
-        1 - smooth(Math.max(Math.abs(x - cellar.x) / w, Math.abs(y - cellar.y) / h), 0.47, 1)
+        1 - smooth(Math.max(Math.abs(x - cellar.x) / w, Math.abs(y - cellar.y) / h), 0.56, 1)
       const floor = cellar.base
       const top = floor + rim
       const climb = smooth(r, 34, 86) * inner
@@ -479,7 +493,7 @@ export async function makeSurvey(
         -camera.position.z - y,
         r,
         dx,
-        dy,
+        Math.max(dy, Math.min(h * 0.585, cellar.y - y + h * 0.09)),
         dy * 0.715,
       )
       // Preserve the climb used to leave the opening, including on a side view.
@@ -504,6 +518,15 @@ export async function makeSurvey(
       const delta = Math.abs(Math.atan2(Math.sin(yaw - stopYaw), Math.cos(yaw - stopYaw)))
       const freedom = bookmark ? smooth(delta, 0.035, 0.39) : 1
       if (floor > camera.position.y) camera.position.y = mix(camera.position.y, floor, freedom)
+    }
+    if (!cellar && tilt < 0) {
+      // When the eye reaches a roof or the water, keep the last part of
+      // the drag responsive by pivoting the lens around the safe eye.
+      camera.position.y = Math.max(1.6, camera.position.y)
+      lookHeight += Math.min(
+        Math.max(0, camera.position.y - z - r * Math.sin(tilt)),
+        -r * Math.sin(tilt),
+      )
     }
     camera.lookAt(x, lookHeight, -y)
     camera.updateMatrixWorld()
@@ -582,14 +605,14 @@ export async function makeSurvey(
       mix(north(w.center[1]), north(55), panSpace),
     )
     const chamber = bookmark ?? intent
-    if (chamber?.d.hollow && target.zoom > range / 72) {
+    if (chamber?.d.hollow && target.zoom > range / 72 && insideCut(chamber, target)) {
       // Keep the focus inside the free central passage at walking height.
       const [w, h] = chamber.d.hollow.halfSize
       target.z = clamp(target.z, chamber.base + 1.7, chamber.base + chamber.d.hollow.rim - 4)
       const upper = smooth(target.z - chamber.base, 14, 55)
       const width = w * mix(0.042, 0.18, upper)
       target.x = clamp(target.x, chamber.x - width, chamber.x + width)
-      target.y = clamp(target.y, chamber.y - 0.4 * h, chamber.y + 0.32 * h)
+      target.y = clamp(target.y, chamber.y - 0.56 * h, chamber.y + 0.32 * h)
     }
     target.tilt = clamp(target.tilt, tiltLimit(target.zoom), 1.52)
     draw()
@@ -627,7 +650,7 @@ export async function makeSurvey(
     // The automatic descent is weighted by log distance so fractional
     // wheel deltas never kick the camera toward a marker in a single step.
     const closest = Math.min(pointed.distance, center.distance)
-    const maxZoom = (bookmark ?? intent)?.d.hollow
+    const maxZoom = insideCut(bookmark ?? intent, target)
       ? range / 12
       : bookmark
         ? range / 27
@@ -675,11 +698,15 @@ export async function makeSurvey(
     if (!dx && !dy) return
     tracking = undefined
     stopFlight()
-    const amount = ((range / target.zoom) * 2 * Math.tan((camera.fov * Math.PI) / 360)) / height
+    const r = range / target.zoom
     const c = Math.cos(target.yaw),
       s = Math.sin(target.yaw)
-    const section = (bookmark ?? intent)?.d.hollow
-    const indoor = section ? 1 - smooth(range / target.zoom, 36, 82) : 0
+    const indoor = insideCut(bookmark ?? intent, target) ? 1 - smooth(r, 36, 82) : 0
+    // At a side wall the rendered orbit is shorter than its requested
+    // radius. Scale panning by the visible span so details follow the hand.
+    const reach = Math.hypot(camera.position.x - view.x, camera.position.z + view.y)
+    const radius = mix(r, clamp(reach / Math.cos(view.tilt), 0.6, r), indoor)
+    const amount = (radius * 2 * Math.tan((camera.fov * Math.PI) / 360)) / height
     const u = dx * amount
     const v =
       -dy * amount * mix(1 / Math.max(0.65, Math.sin(target.tilt)), Math.sin(target.tilt), indoor)
@@ -818,7 +845,7 @@ export async function makeSurvey(
       ) {
         stopFlight()
         target.yaw -= dx * 0.006
-        target.tilt += dy * 0.004
+        target.tilt += dy * 0.0048
         move()
       } else shift(dx, dy)
     }
@@ -833,7 +860,9 @@ export async function makeSurvey(
     surface.onwheel = (e) => {
       e.preventDefault()
       const pin = (e.target as Element).closest<HTMLAnchorElement>('.pin')
-      const detail = (bookmark ?? intent)?.d.hollow ? 1 - smooth(range / target.zoom, 36, 135) : 0
+      const detail = insideCut(bookmark ?? intent, target)
+        ? 1 - smooth(range / target.zoom, 36, 135)
+        : 0
       const step = mix(0.62, 0.24, detail)
       const speed = (e.deltaMode ? 0.04 : 0.002) * mix(1, 0.54, detail)
       zoom(

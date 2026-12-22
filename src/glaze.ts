@@ -160,14 +160,14 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
        vec2 st=pixel*scale;
        float extent=max(.14,range*scale*2./(size.y*lens[1][1]));
        float under=crease(vec2(st.x,0.),range,extent)+crease(vec2(0.,st.y),range,extent);
-       col*=1.-vec3(.034,.031,.026)*under*district*(1.-smoothstep(90.,270.,range));
+       col*=1.-vec3(.032,.030,.024)*under*district*(1.-smoothstep(84.,246.,range));
      }
 
      // Two soft footprints contain the fraction of light-emitting paint.
      // Reflect its actual hue into nearby dark surfaces. A bright sky or
      // a whitewashed wall alone cannot trigger the effect.
-     float sheltered=smoothstep(.751,.779,raw.a)*(1.-smoothstep(.946,.99,raw.a))
-                    *(1.-smoothstep(248.,362.,range))*district;
+     float sheltered=smoothstep(.751,.779,raw.a)*(1.-smoothstep(.943,1.,raw.a))
+                    *(1.-smoothstep(166.,362.,range))*district;
      vec3 interior=col;
      if(sheltered>0.){
        vec2 lamps=clamp((vec2(240.)-255.*vec2(narrow.a,broad.a))/40.,0.,1.);

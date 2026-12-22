@@ -53,14 +53,15 @@ export function ease(view: View, target: View, amount: number) {
 /** Minimum depression below the horizon at the current orbit radius, in metres.
  * A local viewpoint can face the skyline. A distant camera has to look down
  * far enough to keep the nearest mountains below the top of the frame.
- * Two smooth ramps keep trackpad increments continuous across map scales.
+ * The near ramp lets the camera look up from street level. The other
+ * two keep trackpad increments continuous across coast and map scales.
  */
 export function minimumPitch(radius: number) {
   function ramp(start: number, end: number) {
     const t = clamp(Math.log(Math.max(radius, 1) / start) / Math.log(end / start), 0, 1)
     return t * t * (3 - 2 * t)
   }
-  return 0.005 + 0.524 * ramp(185, 4500) + 0.205 * ramp(2300, 31200)
+  return 0.005 - 0.162 * (1 - ramp(70, 185)) + 0.425 * ramp(185, 4500) + 0.216 * ramp(2300, 31200)
 }
 
 /** Fixed for a given viewport and device, independent of input and camera. */

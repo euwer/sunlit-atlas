@@ -67,6 +67,23 @@ test('a 3D stop can illustrate an entry with no chart location', () => {
   assert.throws(() => book.parse({ ...world, districts: [bad] }), /Unknown viewpoint place/)
 })
 
+test('a passage can frame the skyline and place steam at surveyed elevations', () => {
+  const district = {
+    ...world.districts[0],
+    hollow: { halfSize: [20, 70], rim: 50 },
+    vents: [
+      [4, 10, 0.6],
+      [-3, 5, 0.7],
+    ],
+    overview: { offset: [0, -4], camera: [30, -0.07, 0] },
+  }
+  const result = book.parse({ ...world, districts: [district] })
+  assert.deepEqual(result.districts[0].vents, district.vents)
+  assert.deepEqual(result.districts[0].overview, district.overview)
+  for (const bad of [{ vents: [[2, 4]] }, { overview: { offset: [0, 0], camera: [12, -1.6, 0] } }])
+    assert.throws(() => book.parse({ ...world, districts: [{ ...district, ...bad }] }))
+})
+
 test('4K mode preserves aspect ratio and respects texture size and pixel budget', () => {
   for (const [width, height] of [
     [960, 540],
@@ -85,11 +102,13 @@ test('4K mode preserves aspect ratio and respects texture size and pixel budget'
 })
 
 test('pitch limit grows continuously with distance, preserving close skyline views', () => {
-  for (const near of [27, 98, 102, 166, 175]) assert.equal(minimumPitch(near), 0.005)
-  for (const horizon of [4600, 7000, 12500, 29600, 47000]) assert(minimumPitch(horizon) > Math.PI / 6)
-  assert(minimumPitch(28500) > 0.71)
-  assert(minimumPitch(28500) < 0.75)
-  assert(minimumPitch(6167) > 0.58 && minimumPitch(6167) < 0.61)
+  for (const near of [27, 48, 70]) assert.equal(minimumPitch(near), -0.157)
+  assert(minimumPitch(120) < 0)
+  assert.equal(minimumPitch(185), 0.005)
+  for (const horizon of [4600, 7000, 12500, 29600, 47000]) assert(minimumPitch(horizon) > 0.46)
+  assert(minimumPitch(28500) > 0.63)
+  assert(minimumPitch(28500) < 0.66)
+  assert(minimumPitch(6167) > 0.49 && minimumPitch(6167) < 0.51)
   assert(minimumPitch(300) < 0.28)
   assert(minimumPitch(1073) < 0.599)
   for (let r = 25; r < 75000; r *= 1.005) {
