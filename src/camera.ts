@@ -60,7 +60,7 @@ export function minimumPitch(radius: number) {
     const t = clamp(Math.log(Math.max(radius, 1) / start) / Math.log(end / start), 0, 1)
     return t * t * (3 - 2 * t)
   }
-  return 0.005 + 0.805 * ramp(175, 4100) + 0.24 * ramp(1800, 27500)
+  return 0.005 + 0.524 * ramp(185, 4500) + 0.205 * ramp(2300, 31200)
 }
 
 /** Fixed for a given viewport and device, independent of input and camera. */
@@ -109,6 +109,22 @@ export function passageReach(
     return clamp(((delta > 0 ? hi : lo) - v) / delta, 0.005, 1)
   }
   return Math.min(limit(x, offsetX, -halfWidth, halfWidth), limit(y, offsetY, -south, north))
+}
+
+/** Apply the same fraction of the available orbit at all zoom levels.
+ * Even in the narrow side view a wheel step still moves the eye. */
+export function streetReach(
+  x: number,
+  y: number,
+  offsetX: number,
+  offsetY: number,
+  radius: number,
+  halfWidth: number,
+  south: number,
+  north: number,
+) {
+  const outer = Math.max(1, 34 / Math.max(radius, 0.01))
+  return passageReach(x, y, offsetX * outer, offsetY * outer, halfWidth, south, north)
 }
 
 /** Interpolate surveyed eye clearances. Rows run from south to north

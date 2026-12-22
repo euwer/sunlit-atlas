@@ -8,6 +8,7 @@ import {
   zoomAt,
   minimumPitch,
   passageReach,
+  streetReach,
   roofHeight,
   surveyDensity,
 } from '../src/camera.ts'
@@ -85,10 +86,10 @@ test('4K mode preserves aspect ratio and respects texture size and pixel budget'
 
 test('pitch limit grows continuously with distance, preserving close skyline views', () => {
   for (const near of [27, 98, 102, 166, 175]) assert.equal(minimumPitch(near), 0.005)
-  for (const horizon of [4600, 7000, 12500, 29600, 47000]) assert(minimumPitch(horizon) > Math.PI / 3.9)
-  assert(minimumPitch(28500) > 1.04)
-  assert(minimumPitch(28500) < 1.06)
-  assert(minimumPitch(6167) > 0.88 && minimumPitch(6167) < 0.94)
+  for (const horizon of [4600, 7000, 12500, 29600, 47000]) assert(minimumPitch(horizon) > Math.PI / 6)
+  assert(minimumPitch(28500) > 0.71)
+  assert(minimumPitch(28500) < 0.75)
+  assert(minimumPitch(6167) > 0.58 && minimumPitch(6167) < 0.61)
   assert(minimumPitch(300) < 0.28)
   assert(minimumPitch(1073) < 0.599)
   for (let r = 25; r < 75000; r *= 1.005) {
@@ -118,4 +119,16 @@ test('roof clearance follows the physical anchor with a continuous edge', () => 
   assert.equal(roofHeight(grid, 21, 0), 0)
   assert.equal(roofHeight(grid, 1200, 0), 0)
   assert(roofHeight(grid, 18, 0) > 0 && roofHeight(grid, 18, 0) < roofHeight(grid, 15, 0))
+})
+
+test('wheel input always dollies toward the subject through a constrained orbit', () => {
+  for (let angle = 0; angle < 360; angle++) {
+    const a = (angle * Math.PI) / 180
+    let last = Infinity
+    for (let r = 34; r >= 12; r -= 0.5) {
+      const d = r * streetReach(0, 0, r * Math.sin(a), r * Math.cos(a), r, 4.35, 34, 24)
+      assert(d < last && d > 1.5)
+      last = d
+    }
+  }
 })

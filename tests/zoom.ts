@@ -162,7 +162,7 @@ async function orbit(page: Page) {
     y = height * 0.52
   await page.mouse.move(x, y)
   await page.mouse.down({ button: 'right' })
-  await page.mouse.move(x + 80, y + (before.pitch > 1 ? -135 : 74))
+  await page.mouse.move(x + 80, y + (before.pitch > 1 ? -218 : 74))
   await page.mouse.up({ button: 'right' })
   await page.waitForFunction((yaw) => {
     const d = document.querySelector('canvas')?.dataset

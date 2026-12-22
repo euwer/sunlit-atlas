@@ -6,7 +6,7 @@ import { createBasin, paintArchitecture, artSheet, finishSheet, tideClock } from
 import { makeBackdrop } from './backdrop.ts'
 import { makeGlaze } from './glaze.ts'
 import { paintLand } from './materials.ts'
-import { clamp, minimumPitch, passageReach, roofHeight, surveyDensity } from './camera.ts'
+import { clamp, minimumPitch, streetReach, roofHeight, surveyDensity } from './camera.ts'
 import type { World, Point, District } from './schema.ts'
 import type { Overlay } from './viewer.ts'
 
@@ -93,7 +93,11 @@ export async function makeSurvey(
       (factor * Math.max(w.height, w.width / aspect)) / (2 * Math.tan((vertical * Math.PI) / 360))
     return atlas ? range / distance : 1
   }
-  const tiltLimit = (zoom: number) => (atlas ? minimumPitch(range / zoom) : 0.005)
+  function tiltLimit(zoom: number) {
+    const r = range / zoom
+    if ((bookmark ?? intent)?.d.hollow && r < 82) return mix(-0.68, 0.005, smooth(r, 34, 82))
+    return atlas ? minimumPitch(r) : 0.005
+  }
   const home = (): Orbit => ({
     x: east(w.center[0]),
     y: north(w.center[1]),
@@ -434,6 +438,7 @@ export async function makeSurvey(
     camera.near = Math.max(0.35, r * 0.013)
     camera.far = Math.max(21000, r * 4.25)
     camera.updateProjectionMatrix()
+    let lookHeight = z
     const horizontal = r * Math.cos(tilt)
     camera.position.set(
       x + Math.sin(yaw) * horizontal,
@@ -464,14 +469,15 @@ export async function makeSurvey(
       const inside = inner * (1 - smooth(camera.position.y, top - 12, ceiling))
       // At walking height rotate the eye within the street. Above the
       // terraces the full orbit is available again.
-      const k = smooth(camera.position.y - floor, 16, 54)
+      const k = smooth(Math.max(camera.position.y, z) - floor, 16, 54)
       const dx = mix(w * 0.068, w * 0.23, k),
         dy = mix(h * 0.5, h * 0.585, k)
-      const reach = passageReach(
+      const reach = streetReach(
         x - cellar.x,
         y - cellar.y,
         camera.position.x - x,
         -camera.position.z - y,
+        r,
         dx,
         dy,
         dy * 0.715,
@@ -481,6 +487,10 @@ export async function makeSurvey(
       camera.position.x = x + (camera.position.x - x) * constrained
       camera.position.z = -y + (camera.position.z + y) * constrained
       camera.position.y -= Math.sin(tilt) * r * (1 - constrained) * (1 - climb)
+      // Let a low camera look up without ever slipping below the floor.
+      const riseFromGround = Math.max(0, floor + 1.54 - camera.position.y)
+      camera.position.y += riseFromGround
+      lookHeight += riseFromGround
     }
     // Preserve the eye of a framed stop until the user actually orbits.
     // The survey envelope clears nearby roofs without steepening every view.
@@ -495,7 +505,7 @@ export async function makeSurvey(
       const freedom = bookmark ? smooth(delta, 0.035, 0.39) : 1
       if (floor > camera.position.y) camera.position.y = mix(camera.position.y, floor, freedom)
     }
-    camera.lookAt(x, z, -y)
+    camera.lookAt(x, lookHeight, -y)
     camera.updateMatrixWorld()
     if (!active && zoom > 0.056 && zoom < 0.42 && width > 720) loadRegion?.()
     // The dense terrain is useful only at the scale of a region.
@@ -538,6 +548,9 @@ export async function makeSurvey(
     canvas.dataset.rendered = 'true'
     canvas.dataset.zoom = zoom.toFixed(7)
     canvas.dataset.range = r.toFixed(3)
+    canvas.dataset.eye = [camera.position.x, -camera.position.z, camera.position.y]
+      .map((n) => n.toFixed(3))
+      .join(',')
     canvas.dataset.pitch = tilt.toFixed(6)
     canvas.dataset.yaw = yaw.toFixed(6)
     canvas.dataset.center = [x, y, z].map((n) => n.toFixed(3)).join(',')
@@ -569,13 +582,10 @@ export async function makeSurvey(
       mix(north(w.center[1]), north(55), panSpace),
     )
     const chamber = bookmark ?? intent
-    if (
-      chamber?.d.hollow &&
-      target.zoom > range / 72 &&
-      target.z < chamber.base + chamber.d.hollow.rim
-    ) {
+    if (chamber?.d.hollow && target.zoom > range / 72) {
       // Keep the focus inside the free central passage at walking height.
       const [w, h] = chamber.d.hollow.halfSize
+      target.z = clamp(target.z, chamber.base + 1.7, chamber.base + chamber.d.hollow.rim - 4)
       const upper = smooth(target.z - chamber.base, 14, 55)
       const width = w * mix(0.042, 0.18, upper)
       target.x = clamp(target.x, chamber.x - width, chamber.x + width)
@@ -617,10 +627,10 @@ export async function makeSurvey(
     // The automatic descent is weighted by log distance so fractional
     // wheel deltas never kick the camera toward a marker in a single step.
     const closest = Math.min(pointed.distance, center.distance)
-    const maxZoom = bookmark
-      ? range / (bookmark.d.hollow ? 7 : 27)
-      : intent?.d.hollow
-        ? range / 9
+    const maxZoom = (bookmark ?? intent)?.d.hollow
+      ? range / 12
+      : bookmark
+        ? range / 27
         : intent || !atlas
           ? 17
           : mix(0.24, 17, 1 - smooth(closest, 210, 630))
@@ -668,13 +678,20 @@ export async function makeSurvey(
     const amount = ((range / target.zoom) * 2 * Math.tan((camera.fov * Math.PI) / 360)) / height
     const c = Math.cos(target.yaw),
       s = Math.sin(target.yaw)
-    const u = dx * amount,
-      v = (-dy * amount) / Math.max(0.65, Math.sin(target.tilt))
+    const section = (bookmark ?? intent)?.d.hollow
+    const indoor = section ? 1 - smooth(range / target.zoom, 36, 82) : 0
+    const u = dx * amount
+    const v =
+      -dy * amount * mix(1 / Math.max(0.65, Math.sin(target.tilt)), Math.sin(target.tilt), indoor)
+    // In a narrow street the ground-plane projection is nearly singular.
+    // Vertical dragging tracks the screen plane, then returns to map panning.
+    target.z += dy * amount * Math.cos(target.tilt) * indoor
     const [x, y] = [c * u - s * v, s * u + c * v]
     target.x -= x
     target.y -= y
     if (
       bookmark &&
+      !bookmark.d.hollow &&
       Math.hypot(target.x - bookmark.x, target.y - bookmark.y) > Math.max(180, bookmark.d.width * 0.65)
     )
       bookmark = undefined
@@ -816,8 +833,11 @@ export async function makeSurvey(
     surface.onwheel = (e) => {
       e.preventDefault()
       const pin = (e.target as Element).closest<HTMLAnchorElement>('.pin')
+      const detail = (bookmark ?? intent)?.d.hollow ? 1 - smooth(range / target.zoom, 36, 135) : 0
+      const step = mix(0.62, 0.24, detail)
+      const speed = (e.deltaMode ? 0.04 : 0.002) * mix(1, 0.54, detail)
       zoom(
-        Math.exp(clamp(-e.deltaY * (e.deltaMode ? 0.04 : 0.002), -0.62, 0.62)),
+        Math.exp(clamp(-e.deltaY * speed, -step, step)),
         e.clientX - width / 2,
         e.clientY - height / 2,
         false,
