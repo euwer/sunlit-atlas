@@ -215,7 +215,72 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
     }),
   )
   quad.frustumCulled = false
-  return function render(scene: T.Scene, eye: T.Camera) {
+
+  // The scene pass already resolves multisampled depth. Only on a pick,
+  // copy one texel's float bits to a portable RGBA8 readback target.
+  const sample = new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
+  const texel = new T.Vector2()
+  const bytes = new Uint8Array(4)
+  const result = new DataView(bytes.buffer)
+  const probe = new T.Mesh(
+    quad.geometry,
+    new T.ShaderMaterial({
+      uniforms: { sceneDepth: { value: buffer.depthTexture }, texel: { value: texel } },
+      depthTest: false,
+      depthWrite: false,
+      blending: T.NoBlending,
+      toneMapped: false,
+      vertexShader: quad.material.vertexShader,
+      fragmentShader: `
+        uniform highp sampler2D sceneDepth;
+        uniform ivec2 texel;
+        void main(){
+          uint bits=floatBitsToUint(texelFetch(sceneDepth,texel,0).r);
+          uvec4 bytes=uvec4(bits,bits>>8u,bits>>16u,bits>>24u)&255u;
+          gl_FragColor=vec4(bytes)/255.;
+        }`,
+    }),
+  )
+  probe.frustumCulled = false
+
+  function depthAt(ndcX: number, ndcY: number): number | undefined {
+    if (
+      !(Math.abs(ndcX) <= 1 && Math.abs(ndcY) <= 1) ||
+      !size.x ||
+      !size.y ||
+      gl.isContextLost() ||
+      size.x !== gl.drawingBufferWidth ||
+      size.y !== gl.drawingBufferHeight
+    )
+      return
+    texel.set(
+      Math.min(size.x - 1, Math.floor((ndcX + 1) * 0.5 * size.x)),
+      Math.min(size.y - 1, Math.floor((ndcY + 1) * 0.5 * size.y)),
+    )
+    const target = renderer.getRenderTarget()
+    const face = renderer.getActiveCubeFace()
+    const mip = renderer.getActiveMipmapLevel()
+    bytes.fill(255)
+    try {
+      renderer.setRenderTarget(sample)
+      renderer.render(probe, camera)
+      renderer.readRenderTargetPixels(sample, 0, 0, 1, 1, bytes)
+    } catch {
+      return
+    } finally {
+      renderer.setRenderTarget(target, face, mip)
+    }
+    const depth = result.getFloat32(0, true)
+    if (!(depth >= 0 && depth < 1)) return
+    // Invert the last displayed projection in double precision. This is
+    // forward depth along the camera axis for either projection type.
+    const m = projection.elements
+    const z = depth * 2 - 1
+    const distance = (m[14] - z * m[15]) / (m[10] - z * m[11])
+    return Number.isFinite(distance) && distance > 0 ? distance : undefined
+  }
+
+  function render(scene: T.Scene, eye: T.Camera) {
     renderer.getDrawingBufferSize(size)
     // Reserve hardware edge samples for 1x displays at modest sizes. On
     // dense displays resolve edges in the stroke pass to bound GPU memory.
@@ -237,4 +302,5 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
     renderer.setRenderTarget(null)
     renderer.render(quad, camera)
   }
+  return Object.assign(render, { depthAt })
 }

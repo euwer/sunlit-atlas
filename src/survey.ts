@@ -15,6 +15,7 @@ import { makeGlaze } from './glaze.ts'
 import { paintLand } from './materials.ts'
 import { modelStore, modelURL, warmModels } from './model-stream.ts'
 import { splitTerrain } from './terrain-tiles.ts'
+import { applyDolly, focusTerrain, pickDolly, samePick, wheelFactor, type Dolly } from './dolly.ts'
 import { clamp, minimumPitch, streetReach, roofHeight, surveyDensity, passageAt } from './camera.ts'
 import type { World, Point, District } from './schema.ts'
 import type { Overlay } from './viewer.ts'
@@ -66,6 +67,21 @@ export async function makeSurvey(
   }
   const glaze = makeGlaze(renderer)
   const camera = new T.PerspectiveCamera(42, 1, 0.35, 12000)
+  const aim = new T.Vector3()
+  const corridor = new T.Box3()
+  let dolly: Dolly | undefined
+  let chartPick: Dolly | undefined
+  // Several trackpad or pinch events can land before the next image.
+  // Sample the depth attachment at most once per displayed frame.
+  let sampled = false
+  let depth: number | undefined
+  function depthAt(x: number, y: number) {
+    if (!sampled) {
+      depth = glaze.depthAt(x, y)
+      sampled = true
+    }
+    return depth
+  }
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   const asset = modelStore(async (id, priority) => {
     if (window.atlasPack) return (await loader.loadAsync(modelURL(id))).scene
@@ -167,6 +183,7 @@ export async function makeSurvey(
     return [((1 + pos.x) * width) / 2, ((1 - pos.y) * height) / 2]
   }
   function resize() {
+    chartPick = undefined
     width = canvas.clientWidth
     height = canvas.clientHeight
     if (atlas && target.zoom < fit()) {
@@ -453,6 +470,8 @@ export async function makeSurvey(
     target = { ...view }
   }
   function travelTo(next: Orbit) {
+    chartPick = undefined
+    dolly = undefined
     target = next
     const steps = Math.abs(Math.log(target.zoom / view.zoom))
     if (!canvas.dataset.rendered || motion.matches) {
@@ -472,7 +491,7 @@ export async function makeSurvey(
   }
   function render(now: number) {
     frame = 0
-    const dt = last ? clamp(now - last, 1, 600) : 16
+    const dt = last ? clamp(now - last, 1, 64) : 16
     if (!motion.matches && previousTime) simulation += clamp((now - previousTime) / 1000, 0, 1.25)
     previousTime = now
     tideClock.value = simulation
@@ -517,7 +536,9 @@ export async function makeSurvey(
     view.tilt = clamp(view.tilt, tiltLimit(view.zoom, view), 1.52)
     const { x, y, z, zoom, tilt, yaw } = view
     const r = range / zoom
-    camera.near = Math.max(0.35, r * 0.013)
+    if (zoom <= 1.35) dolly = undefined
+    const pickDepth = dolly ? (dolly.depth * dolly.ref.zoom) / zoom : Infinity
+    camera.near = Math.max(0.035, Math.min(Math.max(0.35, r * 0.013), pickDepth * 0.2))
     camera.far = Math.max(21000, r * 4.25)
     camera.updateProjectionMatrix()
     let lookHeight = z
@@ -530,6 +551,7 @@ export async function makeSurvey(
     // As the eye leaves a deep cut, rise above the rim before retreating
     // across the rock wall. Keep the same target, yaw and camera throughout.
     const cellar = sites.find((s) => insideCut(s, view))
+    corridor.makeEmpty()
     if (cellar?.d.hollow) {
       const part = passageAt(cellar.d.hollow, x - cellar.x, y - cellar.y)
       const cx = cellar.x + (part?.center[0] || 0),
@@ -552,15 +574,20 @@ export async function makeSurvey(
       const k = smooth(Math.max(camera.position.y, z) - floor, 16, 54)
       const dx = mix(w * 0.068, w * 0.23, k),
         dy = mix(h * 0.5, h * 0.585, k)
+      const side = part?.clearance[0] ?? dx
+      const south = part?.clearance[1] ?? Math.max(dy, Math.min(h * 0.585, cellar.y - y + h * 0.09))
+      const north = part?.clearance[1] ?? dy * 0.715
+      corridor.min.set(cx - side, floor + 1.35, -cy - north)
+      corridor.max.set(cx + side, part?.ceiling ? floor + part.ceiling : ceiling, -cy + south)
       const reach = streetReach(
         x - cx,
         y - cy,
         camera.position.x - x,
         -camera.position.z - y,
         r,
-        part?.clearance[0] ?? dx,
-        part?.clearance[1] ?? Math.max(dy, Math.min(h * 0.585, cellar.y - y + h * 0.09)),
-        part?.clearance[1] ?? dy * 0.715,
+        side,
+        south,
+        north,
       )
       // Preserve the climb used to leave the opening, including on a side view.
       const constrained = mix(1, reach, inside)
@@ -600,7 +627,9 @@ export async function makeSurvey(
         -r * Math.sin(tilt),
       )
     }
-    camera.lookAt(x, lookHeight, -y)
+    aim.set(x, lookHeight, -y)
+    if (dolly) applyDolly(dolly, view, camera.position, aim, !!cellar, corridor)
+    camera.lookAt(aim)
     camera.updateMatrixWorld()
     if (!upgrading && Math.max(zoom, target.zoom) > 0.047) void loadRegion?.()
     if (!city && target.zoom > 0.22 && nearest(target.x, target.y).distance < 2200) void streamCity()
@@ -637,6 +666,7 @@ export async function makeSurvey(
     backdrop.prepare(!tracking && !active && !motion.matches && !dirty && animated && !document.hidden)
     dirty = false
     glaze(scene, camera)
+    sampled = false
     canvas.dataset.rendered = 'true'
     canvas.dataset.zoom = zoom.toFixed(7)
     canvas.dataset.range = r.toFixed(3)
@@ -645,7 +675,7 @@ export async function makeSurvey(
       .join(',')
     canvas.dataset.pitch = tilt.toFixed(6)
     canvas.dataset.yaw = yaw.toFixed(6)
-    canvas.dataset.center = [x, y, z].map((n) => n.toFixed(3)).join(',')
+    canvas.dataset.center = [aim.x, -aim.z, aim.y].map((n) => n.toFixed(3)).join(',')
     canvas.dataset.focus = near
     canvas.dataset.loaded = [...loaded].join(',')
     canvas.dataset.moving = String(active)
@@ -741,22 +771,43 @@ export async function makeSurvey(
           : mix(0.24, 17, 1 - smooth(closest, 210, 630))
     const next = clamp(prev * amount, min, Math.max(prev, maxZoom))
     if (Math.abs(prev - next) < 1e-8) return
+    const pointer = !pick && !tracking && !!canvas.dataset.rendered
+    const local =
+      pointer &&
+      view.zoom > 1.35 &&
+      (dolly || view.zoom >= 2.4) &&
+      (bookmark || intent || center.distance < 480)
+    if (local) {
+      chartPick = undefined
+      if (!dolly || !samePick(dolly, dx, dy, view))
+        dolly = pickDolly(camera, aim, view, dx, dy, width, height, depthAt)
+    } else if (pointer && (dx || dy) && !dolly) {
+      if (!chartPick || chartPick.dx !== dx || chartPick.dy !== dy)
+        chartPick = pickDolly(camera, aim, view, dx, dy, width, height, depthAt)
+    } else chartPick = undefined
     // The wheel is a dolly. Make only a small reversible pitch correction
     // over the entire range of the atlas; rotation belongs to the user.
     const pitchBias = (v: number) => 0.12 * smooth(Math.log(v), Math.log(fit()), Math.log(8))
-    target.tilt = clamp(target.tilt + pitchBias(prev) - pitchBias(next), tiltLimit(next), 1.52)
+    const steer = dolly && next >= 1.35 ? 0 : pitchBias(prev) - pitchBias(next)
+    target.tilt = clamp(target.tilt + steer, tiltLimit(next), 1.52)
     target.zoom = next
     if (next < 2.65 && amount < 1) {
       tracking = undefined
       bookmark = undefined
     }
-    const [c, d] = rayOffset(dx, dy)
-    const preserve = (1 - smooth(Math.max(next, prev), 0.82, 2.4)) * smooth(target.tilt, 0.12, 0.75)
-    target.x += (a - c) * preserve
-    target.y += (b - d) * preserve
+    if (dolly && next >= 1.35) {
+      move()
+      return
+    }
+    if (!chartPick) {
+      const [c, d] = rayOffset(dx, dy)
+      const preserve = smooth(target.tilt, 0.12, 0.75)
+      target.x += (a - c) * preserve
+      target.y += (b - d) * preserve
+    }
     if (intent && !bookmark) {
       const site = station(intent)
-      if (amount > 1 && prev < range / (intent.d.hollow ? 52 : 130)) {
+      if (amount > 1 && (pick || (!dx && !dy)) && prev < range / (intent.d.hollow ? 52 : 130)) {
         const strength = smooth(next, 0.085, 1.35)
         const ease = 1 - Math.exp(-Math.abs(Math.log(next / prev)) * (0.86 + strength * 3.4))
         target.x = mix(target.x, site.x, ease)
@@ -767,7 +818,12 @@ export async function makeSurvey(
       target.z = baseline(next) + (target.z - baseline(prev)) * retain
       if (amount < 1 && next <= 0.38) intent = undefined
     }
-    if (atlas && next < 0.16 && amount < 1) {
+    if (chartPick && !focusTerrain(chartPick, target, range / next)) {
+      const [c, d] = rayOffset(dx, dy)
+      target.x += a - c
+      target.y += b - d
+    }
+    if (atlas && next < min * 2 && amount < 1) {
       // End at the framed chart, with no second ring of empty ocean.
       const approach = clamp((prev - next) / Math.max(1e-6, prev - min), 0, 1)
       target.x = mix(target.x, home().x, approach)
@@ -786,8 +842,8 @@ export async function makeSurvey(
     const indoor = insideCut(bookmark ?? intent, target) ? 1 - smooth(r, 36, 82) : 0
     // At a side wall the rendered orbit is shorter than its requested
     // radius. Scale panning by the visible span so details follow the hand.
-    const reach = Math.hypot(camera.position.x - view.x, camera.position.z + view.y)
-    const radius = mix(r, clamp(reach / Math.cos(view.tilt), 0.6, r), indoor)
+    chartPick = undefined
+    const radius = mix(r, clamp(camera.position.distanceTo(aim), 0.6, r), indoor)
     const amount = (radius * 2 * Math.tan((camera.fov * Math.PI) / 360)) / height
     const u = dx * amount
     const v =
@@ -877,6 +933,7 @@ export async function makeSurvey(
     travelTo(home())
   }
   function turn(a: number) {
+    chartPick = undefined
     stopFlight()
     if (a) target.yaw += a
     else {
@@ -929,6 +986,7 @@ export async function makeSurvey(
           (e.pointerType === 'touch' && !!focusId && !e.shiftKey))
       ) {
         stopFlight()
+        chartPick = undefined
         target.yaw -= dx * 0.006
         target.tilt += dy * 0.0048
         move()
@@ -945,13 +1003,9 @@ export async function makeSurvey(
     surface.onwheel = (e) => {
       e.preventDefault()
       const pin = (e.target as Element).closest<HTMLAnchorElement>('.pin')
-      const detail = insideCut(bookmark ?? intent, target)
-        ? 1 - smooth(range / target.zoom, 36, 135)
-        : 0
-      const step = mix(0.62, 0.24, detail)
-      const speed = (e.deltaMode ? 0.04 : 0.002) * mix(1, 0.54, detail)
+      const units = e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? height : 1
       zoom(
-        Math.exp(clamp(-e.deltaY * speed, -step, step)),
+        wheelFactor(range / target.zoom, e.deltaY * units),
         e.clientX - width / 2,
         e.clientY - height / 2,
         false,
