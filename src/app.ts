@@ -47,10 +47,11 @@ async function start() {
   const viewerModule = import('./viewer.ts')
   const w: World & { extras: string[]; guide?: Guide } =
     pack?.world ?? (await fetch('/world.json').then((r) => r.json()))
+  const walkable = w.survey && w.districts.some((d) => d.hollow)
   const root = get('#atlas')
   const warm = !pack && w.guide ? warmGuide(root, w.guide) : undefined
   root.innerHTML = `
- <canvas id="view" role="application" aria-label="3D map. Drag to pan, right-drag to rotate and tilt. Arrow keys move, plus and minus zoom, Home resets." tabindex="0"></canvas>
+ <canvas id="view" role="application" aria-label="3D map. Drag to pan, right-drag to rotate and tilt. Arrow keys move, plus and minus zoom, Home resets.${walkable ? ' Use W A S D to move at street level in the undercity.' : ''}" tabindex="0"></canvas>
  <div id="shade"></div><nav id="pins" aria-label="Map locations"></nav>
  <header>
    <button id="brand" aria-label="Reset camera"><img src="${pack?.sun || '/sun.svg'}" alt="" width="58" height="58"><span>Sunlit Atlas<small>${e(w.title)}</small></span></button>
@@ -240,6 +241,7 @@ async function start() {
    <p class="lead">${w.places.length} entries in ${e(w.title)}. ${w.places.filter((p) => p.point).length} have map positions. You can find every entry in the index.</p>
    <h2>Exploring</h2><p>Drag with the left mouse button to pan. Hold the right button and drag sideways to rotate or vertically to tilt at any distance. On a touchscreen, drag to orbit in a district and use two fingers to pan. Pinch, scroll or double-click to zoom. Select a name to read its story.</p>
    <p>${w.survey ? 'The 4K control keeps high resolution during camera moves. Turn it off for a lighter graphics load. ' : ''}Use arrow keys to pan, + and − to zoom, Home to reset, / to search and Escape to go back. Q and E rotate the view.</p>
+   ${walkable ? '<p>At street level in the undercity, hold W or S to move forward or back, and A or D to step sideways. Right-drag to turn.</p>' : ''}
    <p><a href="${e(location.pathname)}?read=1">Open the text edition ${icon('next')}</a></p>
    <h2>Credits and terms</h2>${credits(w)}</article>`,
     )
@@ -370,7 +372,10 @@ async function start() {
       if (i < 0) {
         visit.dataset.camera = ''
         void viewer?.setDistrict(district)
-      } else showStop(i)
+      } else {
+        showStop(i)
+        if (district.hollow) canvas.focus({ preventScroll: true })
+      }
       if (w.survey)
         navigateTo(route(p) + '?visit=1' + (i < 0 ? '' : '&view=' + encodeURIComponent(names[i])))
     }

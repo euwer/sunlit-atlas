@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { walkingKeys, walkStep, walkRange } from './walk.ts'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'meshoptimizer/decoder'
 import { createTraffic, flightPose, type TrafficPath } from './traffic.ts'
@@ -81,6 +82,8 @@ export async function makeSurvey(
   const aim = new T.Vector3()
   const corridor = new T.Box3()
   let dolly: Dolly | undefined
+  let walkPose: Dolly | undefined
+  const walking = walkingKeys()
   let chartPick: Dolly | undefined
   // Several trackpad or pinch events can land before the next image.
   // Sample the depth attachment at most once per displayed frame.
@@ -631,6 +634,7 @@ export async function makeSurvey(
     target = { ...view }
   }
   function travelTo(next: Orbit) {
+    walking.clear()
     chartPick = undefined
     dolly = undefined
     target = next
@@ -650,6 +654,55 @@ export async function makeSurvey(
       }
     move()
   }
+  function walkSite() {
+    const site = getSite(focusId)
+    if (
+      !site?.d.hollow ||
+      flight ||
+      entering ||
+      tracking ||
+      !ready ||
+      range / Math.min(view.zoom, target.zoom) > walkRange
+    )
+      return
+    return site
+  }
+  function stopWalking() {
+    walking.clear()
+  }
+  function blocksWalking(el: EventTarget | null) {
+    return (
+      el instanceof Element &&
+      el.closest('input,textarea,select,[contenteditable],[role="textbox"],dialog')
+    )
+  }
+  window.addEventListener('keydown', (event) => {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.key === 'Escape') {
+      stopWalking()
+      return
+    }
+    const key = event.key.toLowerCase()
+    if (
+      !/^[wasd]$/.test(key) ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      blocksWalking(event.target) ||
+      document.hidden ||
+      !canvas.getClientRects().length ||
+      document.querySelector('#panel:not([hidden]),dialog[open]') ||
+      !walkSite()
+    )
+      return
+    event.preventDefault()
+    if (!event.repeat && walking.press(key, performance.now())) draw()
+  })
+  window.addEventListener('keyup', (event) =>
+    walking.release(event.key.toLowerCase(), performance.now()),
+  )
+  window.addEventListener('blur', stopWalking)
+  document.addEventListener('focusin', (event) => {
+    if (blocksWalking(event.target) || document.querySelector('#panel:not([hidden])')) stopWalking()
+  })
   function render(now: number) {
     const start = performance.now()
     frame = 0
@@ -693,6 +746,9 @@ export async function makeSurvey(
       view = { ...target }
       flight = undefined
     }
+    const street = walking.pending ? walkSite() : undefined
+    if (walking.pending && !street) stopWalking()
+    if (walking.active) moving = true
     const active = moving || pointers.size > 0
     // A long flight or a burst of input can cross several bands in one frame.
     view.tilt = clamp(view.tilt, tiltLimit(view.zoom, view), 1.52)
@@ -791,7 +847,21 @@ export async function makeSurvey(
     }
     aim.set(x, lookHeight, -y)
     if (dolly) applyDolly(dolly, view, camera.position, aim, !!cellar, corridor)
+    if (street) {
+      const { forward, right } = walking.take(performance.now())
+      if (corridor.isEmpty()) {
+        const { x, y, d } = street
+        corridor.min.set(x - d.width / 2, -Infinity, -y - d.height / 2)
+        corridor.max.set(x + d.width / 2, Infinity, -y + d.height / 2)
+      }
+      walkStep(camera.position, aim, corridor, forward, right)
+      // Preserve the actual shortened arm, including any off-axis wheel
+      // displacement. Do not pan the nominal target into another tunnel.
+      chartPick = undefined
+      dirty = true
+    }
     camera.lookAt(aim)
+    if (street) dolly = walkPose = pickDolly(camera, aim, view, 0, 0, width, height, () => undefined)
     camera.updateMatrixWorld()
     const { site, distance } = nearest(x, y)
     const close = distance < Math.max(154, site.d.width * 0.56)
@@ -952,7 +1022,7 @@ export async function makeSurvey(
       (bookmark || intent || center.distance < 480)
     if (local) {
       chartPick = undefined
-      if (!dolly || !samePick(dolly, dx, dy, view))
+      if (!dolly || dolly === walkPose || !samePick(dolly, dx, dy, view))
         dolly = pickDolly(camera, aim, view, dx, dy, width, height, depthAt)
     } else if (pointer && (dx || dy) && !dolly) {
       if (!chartPick || chartPick.dx !== dx || chartPick.dy !== dy)
@@ -1039,6 +1109,7 @@ export async function makeSurvey(
   let request = 0
   let entering = false
   async function setDistrict(d?: District) {
+    stopWalking()
     tracking = undefined
     bookmark = undefined
     const ticket = ++request
@@ -1219,6 +1290,7 @@ export async function makeSurvey(
     draw()
   })
   document.addEventListener('visibilitychange', () => {
+    stopWalking()
     previousTime = 0
     decodes.visibilityChanged()
     if (document.hidden) {
@@ -1289,6 +1361,7 @@ export async function makeSurvey(
     turn,
     draw: sceneUpdate,
     cancel: () => {
+      stopWalking()
       request++
       entering = false
     },
