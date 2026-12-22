@@ -77,7 +77,10 @@ export function makePins(layer: HTMLElement, w: World) {
                 : group === 'landmark'
                   ? p.kind === 'landmark' || sites.has(p.id)
                   : false)
-      const [left, top] = atlas && !far ? project(...p.point!, 0.5) : project(x, y, 0.5)
+      // A paired label shares a geographic anchor. Stack its two seals
+      // in screen space, even when the map has rotated through 90 degrees.
+      const paired = atlas && far && m?.side && m.offset?.[1]
+      const [left, top] = (atlas && !far) || paired ? project(...p.point!, 0.5) : project(x, y, 0.5)
       const tx = Math.round(left)
       const feature = featured.has(p.id)
       let ty = Math.round(top) + (feature ? Math.min(87, zoom * 13) : active && zoom > 3.1 ? 54 : 0)
@@ -105,7 +108,8 @@ export function makePins(layer: HTMLElement, w: World) {
         a.hidden = true
         continue
       }
-      if ((!atlas || far) && m && pin.m?.offset?.[1]) {
+      if (paired) ty -= Math.sign(paired) * (mobile ? 19 : 25)
+      else if ((!atlas || far) && m && pin.m?.offset?.[1]) {
         const center = project(x, p.point![1], 0.5)[1]
         const offset = pin.m.offset[1]
         const padding = mobile ? 15 : 19

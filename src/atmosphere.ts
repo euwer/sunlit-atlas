@@ -54,7 +54,7 @@ function pigmentTile() {
 export const tideClock = { value: 0 }
 export const artSheet: { value: T.Texture | null } = { value: null }
 const grain = { value: pigmentTile() }
-const sunlight = { value: new T.Vector3(-0.87, 0.93, 0.36) }
+const sunlight = { value: new T.Vector3(-0.84, 0.68, -0.25) }
 
 const pigment = `
 uniform float time;
@@ -78,7 +78,9 @@ float birdseye() {
 }
 vec3 skyColor(vec3 ray) {
  float slope=max(0.,ray.y);
- float glow=pow(max(0.,dot(ray,normalize(vec3(-.35,.06,-.79)))),8.);
+ vec3 solar=normalize(vec3(-.56,.212,-.848));
+ float gap=length(ray-solar);
+ float glow=exp(-3.75*gap);
  vec3 sky=mix(vec3(.78,.917,.982),vec3(.19,.45,.75),smoothstep(.0,.147,slope));
  vec2 p=ray.xz/(slope+.06);
  float veil=brush(p*1.1);
@@ -107,7 +109,14 @@ vec3 skyColor(vec3 ray) {
    sky=mix(sky,stroke,.94*smoothstep(-.026,.041,ray.y)*(1.-smoothstep(.43,.88,ray.y)));
    sky+=vec3(.15,.102,.056)*glow*.52;
  }
- return mix(vec3(.655,.821,.893),sky,smoothstep(-.044,.009,ray.y));
+ // Strong side light crosses the cloud bank. Preserve cool zenith blues.
+ float horizon=1.-smoothstep(.0,.53,slope);
+ float ivory=smoothstep(.55,.88,dot(sky,vec3(.29,.59,.12)));
+ sky=mix(sky,sky*vec3(1.09,.962,.829)+vec3(.027,.014,.002),.36+.5*horizon);
+ sky=mix(sky,vec3(.94,.705,.46),glow*(.54+.12*ivory));
+ sky+=vec3(.34,.21,.095)*glow+vec3(.67,.47,.273)*exp(-17.*gap);
+ sky+=vec3(.99,.88,.51)*(1.-smoothstep(.018,.021,gap));
+ return mix(vec3(.637,.785,.847),sky,smoothstep(-.044,.009,ray.y));
 }
 `
 
@@ -125,7 +134,7 @@ uniform float metal;
 const masonry =
   light +
   `
-uniform vec3 base;
+uniform vec3 base,emission;
 vec3 air(vec3 color,vec3 q,float veil) {
  vec3 line=q-cameraPosition;
  vec3 ray=normalize(line);
@@ -134,9 +143,11 @@ vec3 air(vec3 color,vec3 q,float veil) {
  float dust=pow(max(0.,dot(ray,normalize(vec3(-.72,.1,-.56)))),7.);
  // Keep sunlit limestone distinct from the distant shore. The ground and
  // vegetation share this distance scale, including at the water's edge.
- float bank=.153*smoothstep(134.,476.,span)+.39*smoothstep(382.,1050.,span);
- float weight=(bank+.017*dust)*(1.-.91*overhead);
- vec3 haze=mix(vec3(.335,.578,.722),vec3(.918,.805,.576),dust*.39);
+ float bank=.13*smoothstep(130.,295.,span)+.132*smoothstep(260.,525.,span)+.28*smoothstep(435.,1150.,span);
+ float streaks=brush(q.xy*vec2(.014,.007)+q.z*.005);
+ float goldBeam=smoothstep(.292,.642,streaks)*dust*smoothstep(80.,315.,span);
+ float weight=(bank+.009*dust+.034*goldBeam)*(1.-.91*overhead);
+ vec3 haze=mix(vec3(.378,.557,.696),vec3(.872,.718,.511),dust*.45);
  return mix(color,haze,weight);
 }
 void main(){
@@ -176,21 +187,26 @@ void main(){
     vec3 surfaceColor=textureGrad(art,st,dFdx(u)*vec2(.25,.5),dFdy(u)*vec2(.25,.5)).rgb;
     float chip=textureLod(art,vec2(.753,.005)+fract(surface*.031)*vec2(.244,.481),.0).r-.47;
     float dry=dot(surfaceColor,vec3(.3,.55,.15))-mix(mix(.78,.28,roof),.48,gold);
-    tint*=1.+(.68*dry+.22*chip)*(1.-smoothstep(110.,500.,distance(cameraPosition,world)));
+    tint*=1.+(.77*dry+.29*chip)*(1.-smoothstep(110.,500.,distance(cameraPosition,world)));
     tint=mix(tint,surfaceColor,.21*gold+.08*roof);
     if(gold<.3&&roof<.3&&tint.r>.49&&tint.g>.39)tint=mix(tint,vec3(.855,.838,.727),.26);
  }
  // Cool shadow light from below, warm bounced light above street level.
- vec3 bounce=mix(vec3(.346,.367,.454),vec3(.512,.554,.611),high)*(.945+.24*N.y);
- vec3 sun=vec3(1.085,.955,.737)*pow(key,.77)*visibility;
+ vec3 bounce=mix(vec3(.347,.366,.449),vec3(.542,.578,.654),high)*(.945+.24*N.y);
+ vec3 sun=vec3(1.19,.937,.624)*pow(key,.778)*visibility;
+ float glowBounce=smoothstep(.1,.77,N.z*.62-N.x*.4)*(.57+.43*high);
+ bounce+=vec3(.194,.153,.105)*glowBounce;
+ // Late sunlight reaches the crowns of buildings in broken bands.
+ float washLight=smoothstep(.22,.72,brush(world.xz*.014+world.y*.0035));
+ sun*=.82+.24*washLight;
  vec3 color=tint*(bounce+sun)*(.93+patina);
  color+=vec3(.027,.025,.048)*(1.-key);
  // On a steep view keep the sunny roof planes warm without clipping them.
  color*=1.-.14*birdseye()*max(0.,N.y);
- color+=vec3(.95,.76,.44)*(rim*.36*key+glint*(.12+metal*.99)*visibility+.29*lantern);
+ color+=vec3(.99,.788,.494)*(rim*.43*key+glint*(.12+metal*.99)*visibility+.29*lantern);
  // Catch reflected sunlight at the edge of raised metal and chip it with age.
  float chased=.36+.43*cuts+.21*smoothstep(.35,.76,sweep);
- color+=gold*vec3(.395,.258,.108)*chased*(.73+.37*high+.5*rim);
+ color+=gold*vec3(.368,.212,.079)*chased*(.73+.37*high+.5*rim);
  float verdigris=smoothstep(.07,.17,metal)*(1.-gold)*smoothstep(.625,.773,sweep-.1*chips);
  color=mix(color,vec3(.19,.435,.39)*(.65+.4*high),verdigris*.485);
  float clouds=smoothstep(.234,.733,brush(world.xz*.011));
@@ -202,6 +218,8 @@ void main(){
    color=tint*vec3(.759,.79,.814)+vec3(.014,.028,.052);
    color+=vec3(.89,.962,.95)*(smoothstep(.527,.76,thread)*.265+patina*.62);
  #endif
+ // Emissive vertex paint is independent of the direction of the sun.
+ color+=emission*pow(max(paint*base,vec3(.0001)),vec3(.66))*.74;
  gl_FragColor=vec4(air(color,world,sweep),1.);
 }`
 
@@ -272,7 +290,7 @@ void main(){
  float facing=pow(1.-clamp(-ray.y,0.,1.),2.);
  float line=smoothstep(.54,.65,wave*.69+chop*.31);
  vec3 deep=mix(vec3(.045,.157,.197),vec3(.147,.407,.46),h);
- vec3 shallow=mix(vec3(.142,.391,.512),vec3(.529,.804,.871),facing+.14*wave);
+ vec3 shallow=mix(vec3(.159,.331,.414),vec3(.50,.676,.78),facing+.14*wave);
  vec3 col=mix(deep,shallow,upper);
  col+=vec3(.32,.44,.49)*(.42*(wave-.45)+.25*(chop-.47)+.25*line);
  col*=.52+.48*lightness;
@@ -283,14 +301,14 @@ void main(){
  vec2 ripples=(local-current*.44)*vec2(1.36,mix(7.6,2.4,smoothstep(height-.6,height,world.y)))*stretch;
  float flash=wash(ripples+h+sin(time*.92+p.x*.2)*.24)+.31*(chop-.5)+.28*(wave-.5);
  flash+=.82*upper*(wash(ripples*vec2(.79,.43)+12.)-.5);
- float glitter=smoothstep(.72+.074*upper,.815+.11*upper,flash);
+ float glitter=smoothstep(.758+.095*upper,.843+.119*upper,flash);
  glitter*=1.-.62*smoothstep(88.,260.,cameraPosition.y);
- float lane=pow(max(0.,dot(ray.xz/max(length(ray.xz),.001),normalize(vec2(-.24,-.76)))),12.);
+ float lane=pow(max(0.,dot(ray.xz/max(length(ray.xz),.001),normalize(vec2(-.56,-.848)))),12.);
  float back=smoothstep(65.,234.,d);
- vec3 ivory=vec3(1.,.945,.794);
- col=mix(col,vec3(.215,.506,.622),back*upper*.56);
- col+=ivory*lane*(.093+.074*upper+.08*wave)*lightness;
- col+=ivory*glitter*(.027+.094*upper+lane*.68)*(.32+.68*lightness)*(1.-.83*smoothstep(.24,.67,-ray.y));
+ vec3 ivory=vec3(1.,.827,.583);
+ col=mix(col,vec3(.239,.451,.56),back*upper*.63);
+ col+=ivory*lane*(.07+.053*upper+.076*wave)*lightness;
+ col+=ivory*glitter*(.024+.068*upper+lane*.51)*(.32+.68*lightness)*(1.-.83*smoothstep(.24,.67,-ray.y));
  col=mix(col,vec3(.768,.874,.829),surf*smoothstep(.296,.70,chop+.16*wave));
  // The same surface recedes into a cool offshore wash from above. Only
  // shallow rays approach the horizon, regardless of the camera's altitude.
@@ -355,6 +373,11 @@ export function paintArchitecture(model: T.Group) {
     const painted = (material: T.MeshStandardMaterial) => {
       const finish = surface(masonry, mesh.geometry.hasAttribute('color'))
       finish.uniforms.base = { value: material.color ?? new T.Color(0xffffff) }
+      finish.uniforms.emission = {
+        value: (material.emissive?.clone() ?? new T.Color(0)).multiplyScalar(
+          material.emissiveIntensity ?? 1,
+        ),
+      }
       finish.uniforms.metal = { value: material.metalness ?? 0 }
       if (material.roughness < 0.55 && material.metalness < 0.05) finish.defines.AERATED = 1
       return finish

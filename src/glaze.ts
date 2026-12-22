@@ -82,6 +82,15 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
    float value(vec3 rgb){return dot(rgb,vec3(.27,.60,.13));}
    vec3 sampleAt(vec2 uv){return textureLod(sceneColor,uv,0.).rgb;}
 
+   // Estimate contact at creases from paired depth samples. A tilted flat
+   // wall has opposing depth changes and contributes no darkening.
+   float crease(vec2 stepUV,float centerZ,float radius){
+      float a=centerZ-distanceAt(textureLod(sceneDepth,coord+stepUV,0.).x);
+      float b=centerZ-distanceAt(textureLod(sceneDepth,coord-stepUV,0.).x);
+      vec2 t=vec2(a,b)/radius;
+      vec2 w=1.-smoothstep(vec2(.8),vec2(4.),abs(t));
+      return clamp(dot(clamp(t,vec2(-1.),vec2(1.)),w)-.048,0.,1.);
+   }
    // Pull paint along the local contour. Reject strokes that would carry a
    // neighboring roof's pigment across the ridge, even at equal brightness.
    vec4 stroke(vec3 c,vec3 other){
@@ -129,7 +138,7 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      h.x+=13.*hash(vec2(floor(h.y/2.5),12.));
      float dab=hash(floor(h/vec2(8.,2.5)))-.5;
      float tooth=hash(floor(h/vec2(3.,1.4)))-.5;
-     vec2 p=coord+pixel*width*(dab*.48+tooth*.18)*vec2(.58,.8);
+     vec2 p=coord+pixel*width*(dab*.28+tooth*.10)*vec2(.58,.8);
      vec3 c=raw.rgb;
      ivec2 lo=max(center-ivec2(1),ivec2(0)),hi=min(center+ivec2(1),ivec2(size)-1);
      vec3 ne=texelFetch(sceneColor,hi,0).rgb,sw=texelFetch(sceneColor,lo,0).rgb;
@@ -151,7 +160,7 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      if(!coverage){
        float crest=abs(value(c-.25*(ne+sw+nw+se)));
        float tip=smoothstep(.036,.16,crest);
-       col=mix(col,.5*(left+right),.59*edge+.18*tip);
+       col=mix(col,.5*(left+right),.41*edge+.13*tip);
        col=mix(col,.25*(ne+sw+nw+se),.127*tip);
      }
      if(raw.a<.722 && range<328.){
@@ -162,6 +171,17 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
 
      // The scene shaders already supply display-referred colors. Shape
      // contrast with distance and cool the hazy middle planes together.
+     if(range<480.&&raw.a>.82&&district>.01){
+       float scale=clamp(.0048*size.y,2.4,9.);
+       vec2 st=pixel*scale;
+       float extent=max(.14,range*scale*2./(size.y*lens[1][1]));
+       float under=crease(vec2(st.x,0.),range,extent)+crease(vec2(0.,st.y),range,extent);
+       under+=crease(st*1.35,range,extent*1.9)+crease(st*vec2(-1.35,1.35),range,extent*1.9);
+       col*=1.-vec3(.071,.077,.064)*under*district*(1.-smoothstep(205.,480.,range));
+     }
+     vec3 pool=textureLod(sceneColor,p,2.4).rgb;
+     float aura=smoothstep(.15,.43,pool.b-pool.r)*smoothstep(.38,.78,pool.b);
+     col+=vec3(.043,.194,.3)*aura*district;
      float key=value(col);
      float sky=smoothstep(720.,1600.,range);
      float haze=(1.-close)*(1.-sky)*district;
@@ -174,13 +194,13 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      // Model a narrow, warm glancing light falling across a dark silhouette.
      float glint=max(0.,nearLight-key)*smoothstep(.40,.81,nearLight);
      float glow=max(0.,illumination-key)*smoothstep(.38,.82,illumination);
-     col+=vec3(1.,.79,.57)*(.086*glint+.136*glow);
+     col+=vec3(1.,.79,.57)*(.116*glint+.196*glow);
      float relief=clamp(key-nearLight,-.123,.203);
      col+=vec3(1.,.9,.85)*relief*(.06+.203*close+.15*dab);
-     col+=(key-.41)*(.11*close+.078*(1.-sky));
+     col+=(key-.41)*(.11*close+.075*(1.-sky));
      // Shade stays legible below the eaves. Keep the warm ivory lift on
      // sunlit masonry and leave the cloud highlights at sky exposure.
-     col+=vec3(.045,.037,.002)*smoothstep(.414,.77,key)*(1.-sky);
+     col+=vec3(.052,.031,.002)*smoothstep(.414,.77,key)*(1.-sky);
      col+=vec3(.014,.014,-.014)*(1.-sky)*shade;
      float corners=dot(coord-.5,coord-.5);
      col*=1.-.127*close*smoothstep(.13,.5,corners);
@@ -188,7 +208,7 @@ export function makeGlaze(renderer: T.WebGLRenderer) {
      vec3 over=max(vec3(0.),col-.79);
      col-=over*over/(over+.49);
      col+=vec3(.023,.024,.033)*(1.-smoothstep(.046,.278,key));
-     col+=(hash(gl_FragCoord.xy)-.5)*.006;
+     col+=(hash(gl_FragCoord.xy)-.5)*.005;
      gl_FragColor=vec4(mix(col,terrain,aerial),1.);
    }`,
     }),

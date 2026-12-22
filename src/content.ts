@@ -34,11 +34,19 @@ export function list(places: Place[]) {
     )
     .join('')
 }
+export function viewpointName(name: string) {
+  return name
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-|-$/g, '')
+}
 export function article(world: World, p: Place, interactive = true) {
   const parent = world.places.find((item) => item.id === p.region)
   const items = world.places.filter((q) => q.region === p.id)
   const district = world.districts.find((d) => d.id === p.id)
 
+  const host = world.districts.find((d) => d.stops.some((s) => s.place === p.id))
+  const stop = host?.stops.find((s) => s.place === p.id)
   const subjects = world.illustrations || []
   const tile = subjects.indexOf(subjects.includes(p.id) ? p.id : parent?.id || '')
   const chapter = world.labels.find((m) => m.id === p.id || m.id === p.region)
@@ -56,6 +64,7 @@ export function article(world: World, p: Place, interactive = true) {
  ${p.aliases.length ? `<em>Also known as ${p.aliases.map(e).join(', ')}</em>` : ''}
  <p class="lead">${e(p.summary)}</p>
  ${district && interactive ? `<button class="primary" data-enter="${p.id}">Zoom into ${e(p.name)} ${icon('next')}</button><p>${e(district.description)}</p>` : ''}
+ ${host && stop && interactive && world.survey ? `<button class="primary" data-enter="${host.id}" data-view="${e(viewpointName(stop.name))}">View ${e(stop.name)} in 3D ${icon('next')}</button>` : ''}
  ${items.length ? `<h2>Places in ${e(p.name)}</h2>${list(items)}` : ''}
  <h2>Placement · ${e(p.placement)}</h2>
  <p>${e(p.note)}${p.point ? '' : ' This entry has no map pin.'}</p>

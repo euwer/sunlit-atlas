@@ -53,7 +53,8 @@ export function makeBackdrop(renderer: T.WebGLRenderer, scene: T.Scene, eye: T.P
     const area = size.x * size.y
     // Do not change multisample coverage on high-end 1x displays or
     // reserve an extra pair of full-size attachments at 4K.
-    const reuse = area <= 3200000 && (software || renderer.getPixelRatio() >= 1.4 || area > 2000000)
+    const budget = matchMedia('(pointer:coarse)').matches ? 3400000 : 6800000
+    const reuse = area <= budget && (software || renderer.getPixelRatio() >= 1.4 || area > 2000000)
     eye.layers.set(0)
     plate.visible = false
     if (!resting || !reuse) {

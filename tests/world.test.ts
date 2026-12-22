@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { matches, escape, article } from '../src/content.ts'
 import { book, place } from '../src/schema.ts'
-import { home, pan, zoomAt } from '../src/camera.ts'
+import { home, pan, zoomAt, surveyDensity } from '../src/camera.ts'
 import { readWorld } from '../scripts/world.ts'
 
 const world = readWorld()
@@ -34,4 +34,26 @@ test('zoom retains the point under the cursor', () => {
     pan(after, -100, 30, v.zoom * 5)
     assert(Math.hypot(before.x - after.x, before.y - after.y) < 1e-6)
   }
+})
+
+test('survey resolves fine detail on 1x displays and keeps display density within attachment limits', () => {
+  assert.equal(surveyDensity(1280, 800, 1, 8192, false, false), 1.75)
+  assert.equal(surveyDensity(1280, 800, 1, 8192, true, false), 1.25)
+  assert.equal(surveyDensity(390, 844, 3, 8192, false, true), 3)
+  assert(surveyDensity(3840, 2160, 1, 8192, false, false) >= 1)
+  assert(surveyDensity(1280, 800, 2, 2048, false, false) * 1280 <= 2048)
+})
+test('a 3D stop can illustrate an entry with no chart location', () => {
+  const district = world.districts[0]
+  const stop = { name: 'Upper quay', point: [0, 0, 1] as [number, number, number], place: p.id }
+  const entry = { ...p, point: null }
+  const located = {
+    ...world,
+    survey: { meters: 10, range: 300 },
+    districts: [{ ...district, stops: [stop] }],
+  }
+  assert.match(article(located, entry), /data-view="upper-quay"/)
+  assert.doesNotMatch(article(located, entry, false), /data-view=/)
+  const bad = { ...district, stops: [{ ...stop, place: 'missing-harbor' }] }
+  assert.throws(() => book.parse({ ...world, districts: [bad] }), /Unknown viewpoint place/)
 })

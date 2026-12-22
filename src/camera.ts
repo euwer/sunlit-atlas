@@ -49,3 +49,20 @@ export function ease(view: View, target: View, amount: number) {
   }
   return moving
 }
+
+/** Fixed for a given viewport and device, independent of input and camera. */
+export function surveyDensity(
+  width: number,
+  height: number,
+  pixelRatio: number,
+  maxTextureSize: number,
+  software: boolean,
+  coarse: boolean,
+) {
+  const base = software ? 1.25 : coarse ? 1.5 : 1.75
+  const limit = coarse ? 5500000 : software ? 8355840 : 11800000
+  const requested = Math.max(base, pixelRatio)
+  const bound = maxTextureSize / Math.max(1, width, height)
+  const budget = Math.sqrt(limit / Math.max(1, width * height))
+  return Math.min(bound, 3, requested, Math.max(1, budget))
+}

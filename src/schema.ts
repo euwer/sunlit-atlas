@@ -99,6 +99,7 @@ export const book = z
           z.strictObject({
             name: label,
             track: id.optional(),
+            place: id.optional(),
             point: z.tuple([z.number(), z.number(), z.number()]),
             camera: orbit.optional(),
           }),
@@ -115,6 +116,7 @@ export const book = z
     if (ids.size !== w.places.length) issue('Duplicate place ID')
     for (const district of w.districts)
       for (const stop of district.stops) {
+        if (stop.place && !ids.has(stop.place)) issue('Unknown viewpoint place ' + stop.place)
         if (stop.track && !w.traffic?.some((t) => t.flight && t.model === stop.track))
           issue('Unknown flight model ' + stop.track)
       }

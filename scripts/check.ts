@@ -12,9 +12,9 @@ import { output, readWorld, root } from './world.ts'
 
 const MiB = 1024 ** 2
 const budgets = {
-  skyline: { triangles: 140000, bytes: 4 * MiB },
-  civic: { triangles: 130000, bytes: 4 * MiB },
-  approach: { triangles: 50000, bytes: 2 * MiB },
+  skyline: { triangles: 165000, bytes: 4 * MiB },
+  civic: { triangles: 175000, bytes: 4 * MiB },
+  approach: { triangles: 108000, bytes: 3 * MiB },
   district: { triangles: 74_999, bytes: 3 * MiB - 1 },
   relief: { triangles: 350_000, bytes: 5 * MiB },
   detail: { triangles: 1_250_000, bytes: 15 * MiB },

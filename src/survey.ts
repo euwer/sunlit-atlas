@@ -6,7 +6,7 @@ import { createBasin, paintArchitecture, artSheet, tideClock } from './atmospher
 import { makeBackdrop } from './backdrop.ts'
 import { makeGlaze } from './glaze.ts'
 import { paintLand } from './materials.ts'
-import { clamp } from './camera.ts'
+import { clamp, surveyDensity } from './camera.ts'
 import type { World, Point, District } from './schema.ts'
 import type { Overlay } from './viewer.ts'
 
@@ -37,12 +37,17 @@ export async function makeSurvey(
     powerPreference: 'high-performance',
     alpha: false,
   })
+  const context = renderer.getContext()
+  const debug = context.getExtension('WEBGL_debug_renderer_info')
+  const device = context.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? context.RENDERER)
+  const software = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render/i.test(device)
+  const constrained = matchMedia('(pointer:coarse)').matches
   const glaze = makeGlaze(renderer)
   const camera = new T.PerspectiveCamera(42, 1, 0.35, 12000)
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   const asset = async (id: string) => (await loader.loadAsync('/assets/' + id + '.glb')).scene
   const sun = new T.DirectionalLight(0xffece1, 2.4)
-  sun.position.set(-435, 465, 180)
+  sun.position.set(-588, 476, -175)
   Object.assign(sun.shadow.camera, {
     left: -370,
     right: 370,
@@ -52,7 +57,9 @@ export async function makeSurvey(
     far: 1700,
   })
   sun.shadow.camera.updateProjectionMatrix()
-  sun.shadow.mapSize.set(2048, 2048)
+  const shadowSize =
+    software || constrained ? 2048 : Math.min(4096, renderer.capabilities.maxTextureSize)
+  sun.shadow.mapSize.set(shadowSize, shadowSize)
   sun.shadow.bias = -0.00015
   sun.shadow.normalBias = 0.112
   sun.shadow.intensity = 0.78
@@ -118,7 +125,16 @@ export async function makeSurvey(
     camera.aspect = width / height
     camera.fov = height > width ? 56 : 42
     camera.updateProjectionMatrix()
-    ratio = Math.max(1, Math.min(devicePixelRatio, 2.5, Math.sqrt(8355840 / (width * height))))
+    // Resolve subpixel rails and rigging before the browser downsamples.
+    // Allocate on resize only. Neither zoom nor a pointer changes density.
+    ratio = surveyDensity(
+      width,
+      height,
+      devicePixelRatio,
+      renderer.capabilities.maxTextureSize,
+      software,
+      constrained,
+    )
     renderer.setSize(width, height, false)
     renderer.setPixelRatio(ratio)
     sceneUpdate()

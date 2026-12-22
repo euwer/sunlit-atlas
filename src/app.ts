@@ -1,4 +1,4 @@
-import { article, credits, escape as e, list, matches, route } from './content.ts'
+import { viewpointName, article, credits, escape as e, list, matches, route } from './content.ts'
 import { icon, navIcon, compass } from './icons.ts'
 import { makePins } from './pins.ts'
 import type { World, Place, District } from './schema.ts'
@@ -141,7 +141,7 @@ async function start() {
     district: District | undefined,
     mode = 'region',
     labelsVisible = true
-  let deferred: Place | undefined
+  let deferred: { p: Place; view?: string } | undefined
   let loading = false
   let timer: number,
     previous = 'home',
@@ -242,10 +242,10 @@ async function start() {
     get('#labels').setAttribute('aria-pressed', String(show))
     viewer?.draw()
   }
-  async function navigate(p?: Place, inside = false, push = true) {
+  async function navigate(p?: Place, inside = false, push = true, view?: string) {
     cancel()
     if (inside && !viewer) {
-      deferred = p
+      deferred = p ? { p, view } : undefined
       notify('Loading the map…')
       return
     }
@@ -271,7 +271,9 @@ async function start() {
     }
     selected = p
     district = next
-    const url = (p ? route(p) : '/') + (district ? '?visit=1' : '')
+    const url =
+      (p ? route(p) : '/') +
+      (district ? '?visit=1' + (view ? '&view=' + encodeURIComponent(view) : '') : '')
     if (push && url !== currentURL().pathname + currentURL().search) navigateTo(url, true)
     document.title = (p ? p.name + ' · ' : '') + w.title + ' · Sunlit Atlas'
     root.classList.toggle('district', !!district)
@@ -294,12 +296,7 @@ async function start() {
     visit.innerHTML = `${button('left', 'Rotate left', 'left')}<label for="stop">Viewpoint</label><select id="stop" aria-label="District viewpoint"><option value="">${e(p.name)}</option>${district.stops.map((s, i) => `<option value="${i}">${e(s.name)}</option>`).join('')}</select>${button('right', 'Rotate right', 'right')}`
 
     const select = get<HTMLSelectElement>('#stop')
-    const names = district.stops.map((s) =>
-      s.name
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, '-')
-        .replace(/^-|-$/g, ''),
-    )
+    const names = district.stops.map((s) => viewpointName(s.name))
     const showStop = (i: number) => {
       select.value = String(i)
       const [x, y, z] = district.stops[i].point
@@ -411,7 +408,7 @@ async function start() {
       ev.preventDefault()
       void navigate(find(el.pathname.split('/')[2]))
     } else if (el.dataset.mode) chooseMode(el.dataset.mode)
-    else if (el.dataset.enter) void navigate(find(el.dataset.enter), true)
+    else if (el.dataset.enter) void navigate(find(el.dataset.enter), true, true, el.dataset.view)
     else actions[el.id]?.()
   }
   if (pack)
@@ -461,7 +458,7 @@ async function start() {
     viewer = await (await viewerModule).makeView(canvas, w, pins.overlay, notify, syncCamera)
     if (get('#message').textContent?.startsWith('Loading ')) notify()
     root.classList.add('loaded')
-    if (deferred) await navigate(deferred, true)
+    if (deferred) await navigate(deferred.p, true, true, deferred.view)
     else if (currentURL().pathname !== '/') await follow()
   } catch (err) {
     console.error(err)
